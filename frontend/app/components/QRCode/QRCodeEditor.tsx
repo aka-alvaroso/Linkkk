@@ -199,10 +199,10 @@ export default function QRCodeEditor({
   }, [hasChanges, handleSave, handleCancel, onConfigChange]);
 
   // Download handler
-  const handleDownload = async () => {
+  const handleDownload = async (format: 'png' | 'svg' = 'png') => {
     setIsDownloading(true);
     try {
-      await downloadQRCode(qrUrl, config, `qr-${shortUrl}`, 1000);
+      await downloadQRCode(qrUrl, config, `qr-${shortUrl}`, 1000, format);
       toast.success(t('downloadSuccess'));
     } catch {
       toast.error(t('downloadError'));
@@ -245,6 +245,7 @@ export default function QRCodeEditor({
             initial={{ opacity: 0, y: -20 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.075, duration: 0.4, ease: "backInOut" }}
+            className="flex flex-col gap-2 w-full"
           >
             <Button
               variant="solid"
@@ -252,10 +253,21 @@ export default function QRCodeEditor({
               rounded="xl"
               leftIcon={<TbDownload size={20} />}
               className="bg-primary text-dark w-full"
-              onClick={handleDownload}
+              onClick={() => handleDownload('png')}
               loading={isDownloading}
             >
               {t('download')}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              rounded="xl"
+              leftIcon={<TbDownload size={20} />}
+              className="bg-transparent w-full"
+              onClick={() => handleDownload('svg')}
+              disabled={isDownloading}
+            >
+              {t('downloadSvg')}
             </Button>
           </motion.div>
         </div>

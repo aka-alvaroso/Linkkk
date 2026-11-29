@@ -177,7 +177,8 @@ export async function downloadQRCode(
   url: string,
   config: QRConfig,
   filename: string = 'qrcode',
-  size: number = 1000
+  size: number = 1000,
+  format: 'png' | 'svg' = 'png'
 ): Promise<void> {
   const qrCode = new QRCodeStyling({
     width: size,
@@ -203,6 +204,8 @@ export async function downloadQRCode(
       imageSize: config.logoSize,
     },
     image: config.logoUrl || undefined,
+    // SVG is vector: printers and designers need it to avoid a pixelated QR
+    type: format === 'svg' ? 'svg' : 'canvas',
     qrOptions: {
       errorCorrectionLevel: 'H', // Higher for downloads
     },
@@ -210,6 +213,6 @@ export async function downloadQRCode(
 
   await qrCode.download({
     name: filename,
-    extension: 'png',
+    extension: format,
   });
 }

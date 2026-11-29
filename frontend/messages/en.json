@@ -919,6 +919,7 @@
     "logoUrlHint": "Enter a URL to an image (HTTPS only). Leave empty for no logo.",
     "logoSize": "Logo Size",
     "download": "Download",
+    "downloadSvg": "Download SVG",
     "customize": "Customize",
     "hideCustomize": "Hide options",
     "resetDefaults": "Reset to defaults",
