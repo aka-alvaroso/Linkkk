@@ -918,6 +918,7 @@
     "logoUrlHint": "Introduce una URL a una imagen (solo HTTPS). Deja vacío para no usar logo.",
     "logoSize": "Tamaño del logo",
     "download": "Descargar",
+    "downloadSvg": "Descargar SVG",
     "customize": "Personalizar",
     "hideCustomize": "Ocultar opciones",
     "resetDefaults": "Restablecer valores",
