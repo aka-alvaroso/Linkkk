@@ -7,6 +7,8 @@ export default function sitemap(): MetadataRoute.Sitemap {
   return [
     { url: base, lastModified, changeFrequency: "weekly", priority: 1 },
     { url: `${base}/pricing`, lastModified, changeFrequency: "monthly", priority: 0.8 },
+    { url: `${base}/qr-dinamico-gratis`, lastModified, changeFrequency: "monthly", priority: 0.9 },
+    { url: `${base}/free-dynamic-qr-code`, lastModified, changeFrequency: "monthly", priority: 0.9 },
     { url: `${base}/auth/login`, lastModified, changeFrequency: "monthly", priority: 0.5 },
     { url: `${base}/auth/register`, lastModified, changeFrequency: "monthly", priority: 0.6 },
     { url: `${base}/docs/getting-started`, lastModified, changeFrequency: "monthly", priority: 0.8 },
