@@ -2,12 +2,20 @@
 
 import { useAuth } from "@/app/hooks";
 import { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
 import { csrfService } from "@/app/services/api/csrfService";
 import Loader from "./ui/Loader/Loader";
+
+// Pages that must ship their content in the server HTML (SEO landings). They
+// need nothing from the session, so they must not wait behind the loader:
+// otherwise crawlers and link previews only ever see "Loading data...".
+const RENDER_WITHOUT_WAITING = ["/qr-dinamico-gratis", "/free-dynamic-qr-code"];
 
 export default function SessionProvider({ children }: { children: React.ReactNode }) {
   const { checkSession, isLoading, sessionChecked } = useAuth();
   const [csrfInitialized, setCsrfInitialized] = useState(false);
+  const pathname = usePathname();
+  const renderWithoutWaiting = RENDER_WITHOUT_WAITING.includes(pathname);
 
   useEffect(() => {
     // IMPORTANT: Initialize CSRF token FIRST, then check session
@@ -28,7 +36,7 @@ export default function SessionProvider({ children }: { children: React.ReactNod
   }, [checkSession]);
 
   // Wait for CSRF initialization AND session check
-  if (!csrfInitialized || (isLoading && !sessionChecked)) {
+  if (!renderWithoutWaiting && (!csrfInitialized || (isLoading && !sessionChecked))) {
     return (
       <div className="flex flex-col justify-center items-center h-screen bg-gradient-to-br from-primary/10 to-secondary/10">
         <Loader size="xl" />
