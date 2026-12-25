@@ -391,6 +391,7 @@ describe("Link Rules Engine", () => {
         webhookUrl: "https://api.example.com/webhook",
         message: "Access from Spain",
         sendEmail: false,
+        includeDatacenter: false,
       });
     });
   });

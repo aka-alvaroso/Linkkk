@@ -162,6 +162,8 @@ model Access {
   country     String
   isVPN       Boolean
   isBot       Boolean
+  // IP belongs to a hosting/cloud provider: probably an automated visit
+  isDatacenter Boolean @default(false)
   source      String   @default("direct")
 
   // Campaign attribution captured from the access URL (lowercased, may be null)

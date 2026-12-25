@@ -81,6 +81,7 @@ export interface NotifySettings {
   webhookUrl?: string;
   message?: string;
   sendEmail?: boolean;
+  includeDatacenter?: boolean;
 }
 
 export type ActionSettings =

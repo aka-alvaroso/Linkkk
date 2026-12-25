@@ -139,6 +139,7 @@ const getLinkStats = async (req, res) => {
         userAgent: true,
         isVPN: true,
         isBot: true,
+        isDatacenter: true,
         utmSource: true,
         utmMedium: true,
         utmCampaign: true,
@@ -162,7 +163,7 @@ const getLinkStats = async (req, res) => {
 
     const countries = {};
     const browsers = {};
-    let vpnCount = 0, botCount = 0, qrCount = 0, directCount = 0;
+    let vpnCount = 0, botCount = 0, datacenterCount = 0, qrCount = 0, directCount = 0;
 
     for (const a of accesses) {
       const day = toLocalDateStr(new Date(a.createdAt));
@@ -173,6 +174,8 @@ const getLinkStats = async (req, res) => {
       if (a.source === 'qr') qrCount++; else directCount++;
       if (a.isVPN) vpnCount++;
       if (a.isBot) botCount++;
+      // Only visits not already flagged, so each one lands in a single bucket
+      if (a.isDatacenter && !a.isBot && !a.isVPN) datacenterCount++;
     }
 
     const topCountries = Object.entries(countries)
@@ -194,6 +197,7 @@ const getLinkStats = async (req, res) => {
       utmBreakdown: buildUtmBreakdown(accesses),
       vpnCount,
       botCount,
+      datacenterCount,
     });
   } catch (error) {
     console.error('Error fetching link stats:', error);

@@ -36,7 +36,7 @@ const {
  *
  * Guest-owned links have no userId, so there's nothing to publish to.
  */
-const trackAccess = async (link, { userAgent, ip, country, isVpn, isBot, source, device, utm = {} }) => {
+const trackAccess = async (link, { userAgent, ip, country, isVpn, isBot, isDatacenter = false, source, device, utm = {} }) => {
   const counterField = source === "qr" ? "scanCount" : "accessCount";
 
   const updatedLink = await prisma.$transaction(async (tx) => {
@@ -48,6 +48,7 @@ const trackAccess = async (link, { userAgent, ip, country, isVpn, isBot, source,
         country,
         isVPN: isVpn,
         isBot,
+        isDatacenter,
         source,
         ...utm,
       },
@@ -895,7 +896,7 @@ const redirectLink = async (req, res) => {
     // Apply the terminal action
     switch (action.type) {
       case "redirect":
-        await trackAccess(link, { userAgent, ip, country, isVpn, isBot, source, device, utm });
+        await trackAccess(link, { userAgent, ip, country, isVpn, isBot, isDatacenter, source, device, utm });
 
         return res.redirect(302, forwardedUrl(link, action.url, queryParams));
 
@@ -929,7 +930,7 @@ const redirectLink = async (req, res) => {
           shortUrl,
         });
 
-        await trackAccess(link, { userAgent, ip, country, isVpn, isBot, source, device, utm });
+        await trackAccess(link, { userAgent, ip, country, isVpn, isBot, isDatacenter, source, device, utm });
 
         return res.redirect(302, forwardedUrl(link, link.longUrl, queryParams));
     }
@@ -1197,7 +1198,7 @@ const verifyPasswordGate = async (req, res) => {
     // Only track access and increment counter if not blocked
     if (accessAllowed) {
       finalUrl = forwardedUrl(link, finalUrl, queryParams);
-      await trackAccess(link, { userAgent, ip, country, isVpn, isBot, source, device, utm });
+      await trackAccess(link, { userAgent, ip, country, isVpn, isBot, isDatacenter, source, device, utm });
     }
 
     return successResponse(res, {

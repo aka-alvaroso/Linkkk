@@ -458,6 +458,7 @@ const evaluateAction = async (action, link) => {
         webhookUrl: settings?.webhookUrl,
         message: settings?.message,
         sendEmail: settings?.sendEmail === true,
+        includeDatacenter: settings?.includeDatacenter === true,
       };
 
     default:
@@ -597,6 +598,22 @@ const isNonTerminalAction = (result) =>
   NON_TERMINAL_ACTION_TYPES.includes(result.type);
 
 /**
+ * Conditions that already say something about automated or specific traffic.
+ * A rule using one of them (e.g. "notify me on a burst") decides for itself, so
+ * the datacenter default below must not silence it.
+ */
+const TRAFFIC_CONDITION_FIELDS = ["is_datacenter", "is_bot", "is_vpn", "burst", "ip"];
+
+/**
+ * Datacenter visits are mostly crawlers posing as browsers, so by default they
+ * don't notify. The owner can opt in with `includeDatacenter`.
+ */
+const isMutedForDatacenter = (rule, notification, context) =>
+  context.isDatacenter === true &&
+  !notification.includeDatacenter &&
+  !(rule.conditions || []).some((c) => TRAFFIC_CONDITION_FIELDS.includes(c?.field));
+
+/**
  * Evaluates all rules for a link, in priority order, and returns the first
  * terminal action plus the non-terminal ones (notify) found before it.
  * Rules placed after the terminal action are not evaluated.
@@ -662,7 +679,9 @@ const evaluateLinkRules = async (link, context, options = {}) => {
     );
 
     if (isNonTerminalAction(result)) {
-      notifications.push({ ...result, ruleId: rule.id });
+      if (!isMutedForDatacenter(rule, result, context)) {
+        notifications.push({ ...result, ruleId: rule.id });
+      }
       continue;
     }
 

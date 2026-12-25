@@ -203,13 +203,14 @@ export default function LinkStatsPanel({ stats, loading: statsLoading, period: s
                                     </motion.div>
                                 )}
 
-                                {/* Traffic donut — Human / Bot / VPN */}
+                                {/* Traffic donut — Human / Bot / Probable bot / VPN */}
                                 {(() => {
-                                    const humanCount = Math.max(0, stats.totalClicks - stats.vpnCount - stats.botCount);
+                                    const humanCount = Math.max(0, stats.totalClicks - stats.vpnCount - stats.botCount - (stats.datacenterCount ?? 0));
                                     const total = stats.totalClicks || 1;
                                     const segments = [
                                         { key: 'human', label: t('human'), color: '#72d763', count: humanCount },
                                         { key: 'bot',   label: t('bot'),   color: '#FDC344', count: stats.botCount },
+                                        { key: 'probableBot', label: t('probableBot'), color: '#FFE5A3', count: stats.datacenterCount ?? 0 },
                                         { key: 'vpn',   label: t('vpn'),   color: '#FC4736', count: stats.vpnCount },
                                     ];
                                     const donutData = segments.some(s => s.count > 0)
