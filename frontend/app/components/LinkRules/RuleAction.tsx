@@ -218,6 +218,20 @@ export function RuleAction({
               />
             </div>
 
+            {/* Datacenter visits are muted by default: they're mostly crawlers */}
+            <label
+              title={t('includeDatacenterTooltip')}
+              className="flex items-center gap-1.5 text-xs text-dark/70 cursor-pointer"
+            >
+              <input
+                type="checkbox"
+                checked={notifySettings.includeDatacenter === true}
+                onChange={(e) => handleSettingChange('includeDatacenter', e.target.checked)}
+                className="accent-dark cursor-pointer"
+              />
+              {t('includeDatacenter')}
+            </label>
+
             {/* Query params info */}
             <Link
               href="/docs/rules#query-params"

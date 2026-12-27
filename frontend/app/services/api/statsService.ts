@@ -24,6 +24,7 @@ export interface LinkStats {
   utmBreakdown: UtmBreakdown;
   vpnCount: number;
   botCount: number;
+  datacenterCount: number;
 }
 
 export const statsService = {

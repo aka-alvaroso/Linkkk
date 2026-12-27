@@ -16,6 +16,7 @@ interface Access {
     country: string;
     isVPN: boolean;
     isBot: boolean;
+    isDatacenter?: boolean;
     source: string;
     utmSource?: string | null;
     utmMedium?: string | null;
@@ -197,6 +198,11 @@ export const AccessesList = ({ shortUrl }: AccessesListProps) => {
                 <div className="px-1.5 py-0.5 bg-danger text-light rounded-lg flex items-center gap-1" title="Bot">
                     <TbRobot size={11} />
                     <span className="text-xs font-black">Bot</span>
+                </div>
+            ) : access.isDatacenter ? (
+                <div className="px-1.5 py-0.5 bg-warning text-dark rounded-lg flex items-center gap-1" title={t('probableBotTooltip')}>
+                    <TbRobot size={11} />
+                    <span className="text-xs font-black whitespace-nowrap">{t('probableBot')}</span>
                 </div>
             ) : (
                 <TbUser size={14} className="text-dark/20" title="No Bot" />

@@ -285,6 +285,8 @@ const notifySettingsSchema = z.object({
   // Send an email notification to the link owner when this rule triggers.
   // Only works for authenticated users (guests have no account email).
   sendEmail: z.boolean().optional(),
+  // Visits from datacenter IPs don't notify unless the owner opts in.
+  includeDatacenter: z.boolean().optional(),
 });
 
 // Password gate action settings
