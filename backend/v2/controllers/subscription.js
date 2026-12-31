@@ -227,8 +227,48 @@ const cancelSubscription = async (req, res) => {
       });
     }
 
-    // In production: mark to cancel at period end
-    // The actual downgrade will be handled by Stripe webhook
+    // In production: Stripe must stop the renewal first. Nothing is saved here
+    // unless it confirms, so the web never says "canceled" while it still charges.
+    const { stripeSubscriptionId } = user.subscription;
+
+    if (!stripeSubscriptionId) {
+      return errorResponse(res, {
+        code: "SUBSCRIPTION_NOT_BILLED",
+        message: "This plan has no recurring payment to cancel",
+        statusCode: 409,
+      });
+    }
+
+    let outcome;
+    try {
+      outcome = await stripeService.cancelSubscriptionAtPeriodEnd(stripeSubscriptionId);
+    } catch (error) {
+      logger.error("Stripe did not cancel the subscription", {
+        userId,
+        error: error.message,
+      });
+      outcome = "failed";
+    }
+
+    if (outcome === "missing") {
+      logger.error("Subscription to cancel does not exist in Stripe", { userId });
+      return errorResponse(res, {
+        code: "SUBSCRIPTION_NOT_IN_STRIPE",
+        message: "The payment provider does not know this subscription. Nothing was changed, please contact us",
+        statusCode: 409,
+      });
+    }
+
+    if (outcome !== "canceled") {
+      return errorResponse(res, {
+        code: "SUBSCRIPTION_CANCEL_FAILED",
+        message: "The subscription could not be canceled. Nothing was changed, please try again",
+        statusCode: 502,
+      });
+    }
+
+    // The actual downgrade is done at the end of the paid period, by the Stripe
+    // webhook or, if it does not arrive, by the subscription sync job.
     await prisma.subscription.update({
       where: { userId },
       data: {
@@ -237,13 +277,21 @@ const cancelSubscription = async (req, res) => {
       },
     });
 
-    // Log cancellation request
-    await auditLog.logSubscriptionCanceled(userId, {
-      cancelAtPeriodEnd: true,
-      currentPeriodEnd: user.subscription.currentPeriodEnd,
-      source: "user_action",
-      stripeSubscriptionId: user.subscription.stripeSubscriptionId,
-    });
+    // Log cancellation request. It is already canceled, so failing to write the
+    // history must not tell the person that it was not.
+    try {
+      await auditLog.logSubscriptionCanceled(userId, {
+        cancelAtPeriodEnd: true,
+        currentPeriodEnd: user.subscription.currentPeriodEnd,
+        source: "user_action",
+        stripeSubscriptionId,
+      });
+    } catch (error) {
+      logger.error("Could not log the subscription cancellation", {
+        userId,
+        error: error.message,
+      });
+    }
 
     return successResponse(res, {
       message: "Subscription will be canceled at the end of the billing period",
