@@ -13,6 +13,8 @@
  *    (e.g. HTML-escape before rendering in an email template)
  */
 
+const { removeUnstorable, toStorableText } = require("./text");
+
 // ============================================
 // LIMITS
 // ============================================
@@ -53,9 +55,6 @@ const CONTROL_CHARS_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\x80-\x9f]/g;
 // Template injection: reject values that contain {{ or }} to prevent
 // interpolation if a value ever reaches a template engine or replaceVariables().
 const TEMPLATE_INJECT_RE = /\{\{|\}\}/;
-
-// Null byte specifically (defence-in-depth, belt-and-suspenders).
-const NULL_BYTE_RE = /\0/g;
 
 // ============================================
 // MAIN FUNCTION
@@ -129,8 +128,9 @@ const sanitizeQueryParams = (rawQuery) => {
 
     let value = rawValue;
 
-    // Remove null bytes first (defence-in-depth before regex-based strip)
-    value = value.replace(NULL_BYTE_RE, "");
+    // Remove null bytes and broken characters first: encodeURIComponent and the
+    // database reject them, and the checks below must see the final text
+    value = removeUnstorable(value);
 
     // Strip C0/C1 control characters and DEL; preserve \x09 (tab) and \x0a/\x0d
     // (newline/CR) only if still within a printable context — actually strip those
@@ -200,7 +200,7 @@ const extractUtm = (params) => {
   const utm = {};
   for (const [param, column] of Object.entries(UTM_KEYS)) {
     const value = params && typeof params[param] === "string" ? params[param] : "";
-    utm[column] = value ? value.toLowerCase().slice(0, MAX_UTM_LENGTH) : null;
+    utm[column] = toStorableText(value.toLowerCase(), MAX_UTM_LENGTH) || null;
   }
   return utm;
 };
