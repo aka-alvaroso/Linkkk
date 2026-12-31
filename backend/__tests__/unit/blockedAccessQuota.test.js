@@ -61,6 +61,24 @@ describe("blocked access quota", () => {
     expect(claim(1, "a", NOW + HOUR).allowed).toBe(true);
   });
 
+  it("gives a slot back when it wasn't used, once and only that one", () => {
+    const claims = Array.from({ length: 5 }, () => claim(1, "a"));
+    expect(claim(1, "a").allowed).toBe(false);
+
+    claims[2].release();
+    claims[2].release();
+
+    expect(claim(1, "a").allowed).toBe(true);
+    expect(claim(1, "a").allowed).toBe(false);
+  });
+
+  it("ignores a slot given back after it expired", () => {
+    const old = claim(1, "a");
+    for (let i = 0; i < 5; i++) claim(1, "a", NOW + DAY);
+    old.release();
+    expect(claim(1, "a", NOW + DAY).allowed).toBe(false);
+  });
+
   it("asks for one alert per day when the total runs out, and none for the other limits", () => {
     for (let i = 0; i < 5; i++) claim(1, "a");
     expect(claim(1, "a")).toEqual({ allowed: false, alert: false });

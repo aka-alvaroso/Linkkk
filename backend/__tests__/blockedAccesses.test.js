@@ -3,6 +3,15 @@
  * as visits anywhere.
  */
 
+// What the IP lookup says about the visitor
+const mockVisitor = {};
+jest.mock('../v2/utils/access', () => ({
+  ...jest.requireActual('../v2/utils/access'),
+  defineCountry: async () => mockVisitor.country,
+  defineIsVPN: async () => mockVisitor.isVpn,
+  defineIsDatacenter: async () => mockVisitor.isDatacenter,
+}));
+
 const request = require('supertest');
 const { app, createTestUser, createTestLink, createGuestSession, prisma } = require('./helpers');
 const { hashPassword } = require('../v2/utils/password');
@@ -23,7 +32,10 @@ describe('Blocked accesses', () => {
     ({ user: owner, token } = await createTestUser('test_blocked_owner', 'blocked_owner@test.com'));
   });
 
-  beforeEach(() => _reset());
+  beforeEach(() => {
+    _reset();
+    Object.assign(mockVisitor, { country: 'US', isVpn: false, isDatacenter: false });
+  });
 
   const blockRule = (settings = { reason: 'Solo para clientes' }, extra = {}) => ({
     priority: 5,
@@ -92,6 +104,27 @@ describe('Blocked accesses', () => {
         isDatacenter: false,
         reason: 'Solo para clientes',
       });
+    });
+
+    it.each([
+      [{ country: 'ES', isVpn: true, isDatacenter: false }],
+      [{ country: 'FR', isVpn: false, isDatacenter: true }],
+    ])('saves what is known about the visitor: %p', async (visitor) => {
+      Object.assign(mockVisitor, visitor);
+      const link = await createLink([blockRule()]);
+      const gated = await createLink([await gateRule(), blockRule()]);
+
+      await visit(link);
+      await unlock(gated);
+
+      for (const blocked of [link, gated]) {
+        const [row] = await saved(blocked);
+        expect(row).toMatchObject({
+          country: visitor.country,
+          isVPN: visitor.isVpn,
+          isDatacenter: visitor.isDatacenter,
+        });
+      }
     });
 
     it('falls back to the name of the rule, and to nothing', async () => {
@@ -256,6 +289,29 @@ describe('Blocked accesses', () => {
       expect(await saved(link)).toHaveLength(6);
     });
 
+    it('counts an IPv6 network as one visitor', async () => {
+      const link = await createLink([blockRule()]);
+
+      for (let i = 1; i <= 7; i++) await visit(link, { ip: `2001:db8:1:2::${i}` });
+      expect(await saved(link)).toHaveLength(5);
+
+      await visit(link, { ip: '2001:db8:1:3::1' });
+      expect(await saved(link)).toHaveLength(6);
+    });
+
+    it('does not spend slots on failed saves, and still never saves more than 5', async () => {
+      const link = await createLink([blockRule()]);
+      jest.spyOn(logger, 'error').mockImplementation(() => {});
+      const create = jest.spyOn(prisma.blockedAccess, 'create').mockRejectedValue(new Error('down'));
+      for (let i = 0; i < 6; i++) await visit(link);
+      expect(create).toHaveBeenCalledTimes(6);
+      create.mockRestore();
+
+      await Promise.all(Array.from({ length: 20 }, () => visit(link)));
+
+      expect(await saved(link)).toHaveLength(5);
+    });
+
     it('stops saving and warns once when the daily total runs out', async () => {
       const warned = jest.spyOn(telegramService, 'notifyBlockedAccessLimit').mockResolvedValue({});
       const link = await createLink([blockRule()]);
@@ -346,6 +402,19 @@ describe('Blocked accesses', () => {
         expect(response.status).toBeGreaterThanOrEqual(400);
         expect(JSON.stringify(response.body)).not.toContain('Motivo');
       }
+    });
+
+    it('is not shown to a guest, not even for their own link', async () => {
+      const { guestSession, cookies } = await createGuestSession();
+      const link = await createTestLink(null, guestSession.id, DESTINATION);
+      await createBlocked(link, at(1));
+      // The session does own the link: it can read the link itself
+      await request(app).get(`/link/${link.shortUrl}`).set('Cookie', cookies).expect(200);
+
+      const response = await request(app).get(`/accesses/link/${link.shortUrl}`).set('Cookie', cookies);
+
+      expect(response.status).toBe(403);
+      expect(JSON.stringify(response.body)).not.toContain('Motivo');
     });
 
     it('leaves the public demo as it was', async () => {

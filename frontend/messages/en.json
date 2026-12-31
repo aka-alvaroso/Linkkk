@@ -681,6 +681,7 @@
     "noReason": "Rule without a reason",
     "blockedCount": "{count, plural, one {# blocked access} other {# blocked accesses}}",
     "blockedHint": "They don't count as visits. When they repeat a lot, only some are saved.",
+    "otherBrowser": "Other",
     "flags": "Traffic",
     "yes": "Yes",
     "no": "No",

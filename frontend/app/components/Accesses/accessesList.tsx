@@ -111,7 +111,7 @@ export const AccessesList = ({ shortUrl }: AccessesListProps) => {
 
     // Genera la URL del logo automáticamente desde el nombre del navegador
     const getBrowserLogoUrl = (browserName: string): string | null => {
-        if (browserName === 'Unknown') return null;
+        if (browserName === 'Unknown' || browserName === 'Other') return null;
         const slug = getBrowserSlug(browserName);
         return `https://cdn.simpleicons.org/${slug}`;
     };
@@ -128,6 +128,8 @@ export const AccessesList = ({ shortUrl }: AccessesListProps) => {
     };
 
     const getBrowserInfo = (userAgent: string) => {
+        // Blocked accesses carry the browser name instead of the user agent
+        if (userAgent === 'Other') return 'Other';
         if (userAgent.includes('Chrome')) return 'Chrome';
         if (userAgent.includes('Firefox')) return 'Firefox';
         if (userAgent.includes('Safari')) return 'Safari';
@@ -179,11 +181,13 @@ export const AccessesList = ({ shortUrl }: AccessesListProps) => {
             ) : (
                 <TbBrowser size={16} className="text-dark/40" />
             )}
-            <span className="text-xs font-bold">{browser}</span>
+            <span className="text-xs font-bold">{browser === 'Other' ? t('otherBrowser') : browser}</span>
         </div>
     );
 
-    const ipLabel = (access: Access) => (
+    const ipLabel = (access: Access) => !access.ip ? (
+        <span className="text-xs text-dark/30">—</span>
+    ) : (
         <code className="px-1.5 py-1 bg-dark/5 rounded-lg text-xs font-mono font-bold border border-dark/10">
             {anonymizeIp(access.ip)}
         </code>

@@ -682,6 +682,7 @@
     "noReason": "Regla sin motivo",
     "blockedCount": "{count, plural, one {# acceso bloqueado} other {# accesos bloqueados}}",
     "blockedHint": "No suman visitas. Si se repiten mucho, solo se guarda una parte.",
+    "otherBrowser": "Otro",
     "flags": "Tráfico",
     "yes": "Sí",
     "no": "No",

@@ -4,7 +4,7 @@
 
 jest.mock("../../v2/prisma/client", () => ({}));
 
-const { truncateIp, cleanReason } = require("../../v2/utils/blockedAccess");
+const { truncateIp, quotaKey, cleanReason } = require("../../v2/utils/blockedAccess");
 
 describe("truncateIp", () => {
   it.each([
@@ -23,6 +23,18 @@ describe("truncateIp", () => {
   });
 });
 
+describe("quotaKey", () => {
+  it.each([
+    ["the exact IPv4", "203.0.113.77", "203.0.113.77"],
+    ["the /64 network of an IPv6", "2001:db8:1:2:aaaa:bbbb:cccc:dddd", "2001:db8:1:2"],
+    ["the same network however it is written", "2001:0DB8:1:2::9", "2001:db8:1:2"],
+    ["the text itself when it isn't an IP", "unknown", "unknown"],
+    ["nothing when there is nothing", undefined, ""],
+  ])("is %s", (_, ip, expected) => {
+    expect(quotaKey(ip)).toBe(expected);
+  });
+});
+
 describe("cleanReason", () => {
   it("shows the text the owner typed, not its escaped form", () => {
     expect(cleanReason("Tom &amp; Jerry&#x27;s &lt;b&gt;")).toBe("Tom & Jerry's <b>");
@@ -36,6 +48,10 @@ describe("cleanReason", () => {
   it("never leaves half an emoji at the cut", () => {
     expect(cleanReason("a".repeat(119) + "😀")).toBe("a".repeat(119) + "😀");
     expect(cleanReason("a".repeat(118) + "😀bb")).toBe(`${"a".repeat(118)}😀…`);
+  });
+
+  it("drops what the database can't store", () => {
+    expect(cleanReason(`a${"😀"[0]}b\0c`)).toBe("abc");
   });
 
   it.each([[undefined], [null], [""], ["   "]])("is null for %p", (value) => {

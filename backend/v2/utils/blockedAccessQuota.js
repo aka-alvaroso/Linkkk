@@ -20,12 +20,14 @@ let alertedAt = null;
 
 /**
  * Takes a slot when there is one. Synchronous on purpose: simultaneous
- * requests can't all see the same free slot.
+ * requests can't all see the same free slot. The slot stays taken while the
+ * attempt is being saved; `release` gives it back if that fails.
  *
  * `alert` is true when the total has run out and it wasn't notified in the
  * last 24 hours.
  *
- * @returns {{ allowed: boolean, alert: boolean }}
+ * @param {{ linkId: number, ip: string }} attempt - `ip` identifies the visitor (see quotaKey)
+ * @returns {{ allowed: boolean, alert: boolean, release?: () => void }}
  */
 const claimBlockedAccess = ({ linkId, ip }, now = Date.now()) => {
   const firstRecent = saved.findIndex((entry) => now - entry.ts < DAY_MS);
@@ -48,8 +50,12 @@ const claimBlockedAccess = ({ linkId, ip }, now = Date.now()) => {
     return { allowed: false, alert: false };
   }
 
-  saved.push({ ts: now, linkId, ip });
-  return { allowed: true, alert: false };
+  const slot = { ts: now, linkId, ip };
+  saved.push(slot);
+  const release = () => {
+    saved = saved.filter((entry) => entry !== slot);
+  };
+  return { allowed: true, alert: false, release };
 };
 
 const _reset = () => {
