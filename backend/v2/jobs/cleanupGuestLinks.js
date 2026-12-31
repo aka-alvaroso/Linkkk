@@ -8,7 +8,7 @@ const sentryService = require("../services/sentry");
 /**
  * Cleanup job for expired guest links, sessions, and old access records
  * - Deletes guest links and sessions older than 7 days
- * - Deletes access records older than retention period (7 days for guests, 30 days for users)
+ * - Deletes access and blocked access records older than retention period (7 days for guests, 30 days for users)
  * Runs daily at 3:00 AM
  */
 
@@ -18,7 +18,7 @@ const USER_ACCESS_RETENTION_DAYS = planLimits.user.linkAnalytics.linkAccessesDur
 
 /**
  * Execute cleanup of expired guest links, sessions, and old access records
- * @returns {Promise<{links: number, sessions: number, guestAccesses: number, userAccesses: number}>} Number of deleted items
+ * @returns {Promise<{links: number, sessions: number, userAccesses: number, userBlockedAccesses: number}>} Number of deleted items
  */
 const cleanupExpiredGuestLinks = async () => {
   try {
@@ -37,7 +37,7 @@ const cleanupExpiredGuestLinks = async () => {
     });
 
     // Step 1: Delete guest links older than 7 days
-    // This will cascade delete associated Access records and LinkRules
+    // This will cascade delete associated Access and BlockedAccess records and LinkRules
     const linksResult = await prisma.link.deleteMany({
       where: {
         guestSessionId: { not: null },
@@ -87,21 +87,36 @@ const cleanupExpiredGuestLinks = async () => {
       deletedCount: userAccessesResult.count,
     });
 
+    // Same rule for the visits blocked by a rule
+    const userBlockedAccessesResult = await prisma.blockedAccess.deleteMany({
+      where: {
+        linkId: { in: standardUserLinkIds },
+        createdAt: { lt: userAccessExpirationDate },
+      },
+    });
+
+    logger.info("[CLEANUP] User blocked access records deleted", {
+      deletedCount: userBlockedAccessesResult.count,
+    });
+
     logger.info("[CLEANUP] Cleanup completed", {
       deletedLinks: linksResult.count,
       deletedSessions: sessionsResult.count,
       deletedUserAccesses: userAccessesResult.count,
+      deletedUserBlockedAccesses: userBlockedAccessesResult.count,
       guestLinkExpiration: guestLinkExpirationDate.toISOString(),
       userAccessExpiration: userAccessExpirationDate.toISOString(),
     });
 
     // Notify Telegram if there were deletions
-    const totalDeleted = linksResult.count + sessionsResult.count + userAccessesResult.count;
+    const totalDeleted =
+      linksResult.count + sessionsResult.count + userAccessesResult.count + userBlockedAccessesResult.count;
     if (totalDeleted > 0) {
       const stats = {
         "Guest links": linksResult.count,
         "Guest sessions": sessionsResult.count,
         "Old accesses": userAccessesResult.count,
+        "Old blocked accesses": userBlockedAccessesResult.count,
       };
       telegramService.notifyCronJobCompleted("Guest Cleanup", stats).catch(() => {});
     }
@@ -110,6 +125,7 @@ const cleanupExpiredGuestLinks = async () => {
       links: linksResult.count,
       sessions: sessionsResult.count,
       userAccesses: userAccessesResult.count,
+      userBlockedAccesses: userBlockedAccessesResult.count,
     };
   } catch (error) {
     logger.error("[CLEANUP] Cleanup failed", {

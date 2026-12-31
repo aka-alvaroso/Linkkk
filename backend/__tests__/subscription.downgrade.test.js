@@ -178,6 +178,29 @@ describe('Subscription Downgrade - Comprehensive Tests', () => {
         expect(access.createdAt.getTime()).toBeGreaterThan(thirtyDaysAgo.getTime());
       });
     });
+
+    it('trims blocked accesses the same way', async () => {
+      const { proUser, token } = await createProUser('test_pro_blocked');
+      const link = await prisma.link.create({
+        data: { userId: proUser.id, shortUrl: 'blockedlink', longUrl: 'https://example.com/blocked' },
+      });
+      for (const daysAgo of [40, 31, 29, 1]) {
+        await prisma.blockedAccess.create({
+          data: {
+            linkId: link.id,
+            ip: '203.0.113.0',
+            country: 'US',
+            browser: 'Chrome',
+            source: 'direct',
+            createdAt: new Date(Date.now() - daysAgo * DAY),
+          },
+        });
+      }
+
+      await downgrade(token);
+
+      expect(await prisma.blockedAccess.count({ where: { linkId: link.id } })).toBe(2);
+    });
   });
 
   describe('Complete Downgrade Scenario', () => {

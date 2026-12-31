@@ -106,6 +106,7 @@ model Link {
   group          Group?        @relation(fields: [groupId], references: [id], onDelete: SetNull)
   customDomain   CustomDomain? @relation(fields: [customDomainId], references: [id], onDelete: SetNull)
   accesses       Access[]
+  blockedAccesses BlockedAccess[]
   rules          LinkRule[]
   qrConfig       QRConfig?
   metadata       LinkMetadata?
@@ -179,6 +180,27 @@ model Access {
   @@index([linkId, createdAt])
   @@index([linkId, source])
   @@index([linkId, utmCampaign])
+}
+
+// Visits stopped by a rule. Kept apart from Access so they never count as
+// visits, and with less detail: no user agent and a shortened IP. How many are
+// saved is limited in utils/blockedAccessQuota.js.
+model BlockedAccess {
+  id           Int      @id @default(autoincrement())
+  linkId       Int
+  createdAt    DateTime @default(now())
+  ip           String
+  country      String
+  browser      String
+  source       String   @default("direct")
+  isVPN        Boolean  @default(false)
+  isDatacenter Boolean  @default(false)
+  // Text of the rule that blocked, or its name; null when it has neither
+  reason       String?
+
+  link         Link @relation(fields: [linkId], references: [id], onDelete: Cascade)
+
+  @@index([linkId, createdAt])
 }
 
 model LinkRule {

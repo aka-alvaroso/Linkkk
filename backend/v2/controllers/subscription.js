@@ -321,7 +321,7 @@ const executeDowngrade = async (userId) => {
   // someone can subscribe for a month, create far more than the free limits and
   // cancel, keeping all of it for free. If that ever happens, freeze editing of
   // whatever exceeds the limits instead of deleting it.
-  const stats = { accessesDeleted: 0 };
+  const stats = { accessesDeleted: 0, blockedAccessesDeleted: 0 };
 
   await prisma.$transaction(async (tx) => {
     // Access history is the one thing trimmed: the free plan only keeps 30 days.
@@ -329,13 +329,16 @@ const executeDowngrade = async (userId) => {
       Date.now() - ACCESS_RETENTION_DAYS * 24 * 60 * 60 * 1000
     );
 
-    const deletedAccesses = await tx.access.deleteMany({
-      where: {
-        link: { userId },
-        createdAt: { lt: accessExpirationDate },
-      },
-    });
+    const expired = {
+      link: { userId },
+      createdAt: { lt: accessExpirationDate },
+    };
+
+    const deletedAccesses = await tx.access.deleteMany({ where: expired });
     stats.accessesDeleted = deletedAccesses.count;
+
+    const deletedBlockedAccesses = await tx.blockedAccess.deleteMany({ where: expired });
+    stats.blockedAccessesDeleted = deletedBlockedAccesses.count;
 
     await tx.user.update({
       where: { id: userId },
@@ -355,6 +358,7 @@ const executeDowngrade = async (userId) => {
   await auditLog.logSubscriptionDowngraded(userId, {
     reason: "subscription_canceled",
     accessesDeleted: stats.accessesDeleted,
+    blockedAccessesDeleted: stats.blockedAccessesDeleted,
   });
 
   console.log(`✅ User ${userId} successfully downgraded to STANDARD`);

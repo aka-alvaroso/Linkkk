@@ -449,6 +449,23 @@ async function notifyLinkBurst(owner, { shortUrl, longUrl, count, botCount, topC
   return sendMessage(message);
 }
 
+/**
+ * The daily total of saved blocked accesses ran out. Visitors are still
+ * blocked as usual; only the owners' lists stop growing until there is room.
+ */
+async function notifyBlockedAccessLimit(limit) {
+  const message = `
+🧱 <b>Tope de accesos bloqueados alcanzado</b>
+
+🔢 <b>Guardados en 24 horas:</b> ${limit}
+🕐 ${formatDate(new Date())}
+
+ℹ️ Los enlaces siguen bloqueando con normalidad, pero los nuevos bloqueos no se guardan hasta que quede hueco. Puede ser un ataque.
+  `.trim();
+
+  return sendMessage(message);
+}
+
 // ============================================================================
 // WEBHOOK NOTIFICATIONS
 // ============================================================================
@@ -654,6 +671,7 @@ module.exports = {
   notifyUnsafeUrl,
   notifySuspiciousDestination,
   notifyLinkBurst,
+  notifyBlockedAccessLimit,
 
   // Webhook notifications
   notifyWebhookReceived,

@@ -1,14 +1,16 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import Image from 'next/image';
-import { TbShieldCheck, TbShieldX, TbRobot, TbUser, TbWifi, TbBrowser, TbLocationOff, TbShare3, TbQrcode, TbClick } from 'react-icons/tb';
+import { TbShieldCheck, TbShieldX, TbRobot, TbUser, TbWifi, TbBrowser, TbLocationOff, TbShare3, TbQrcode, TbClick, TbHandStop } from 'react-icons/tb';
 import * as motion from 'motion/react-client';
 import Button from '../ui/Button/Button';
+import Switch from '../ui/Switch/Switch';
 import { useToast } from "@/app/hooks/useToast";
 import { useLinkAccessEvent } from "@/app/hooks/useLinkAccessEvent";
 import { useLocale, useTranslations } from 'next-intl';
 
 interface Access {
-    id: number;
+    // Blocked accesses come from another table, with ids like "blocked-12"
+    id: number | string;
     linkId: number;
     createdAt: string;
     userAgent: string;
@@ -21,6 +23,8 @@ interface Access {
     utmSource?: string | null;
     utmMedium?: string | null;
     utmCampaign?: string | null;
+    blocked?: boolean;
+    reason?: string | null;
 }
 
 interface AccessesListProps {
@@ -33,6 +37,7 @@ export const AccessesList = ({ shortUrl }: AccessesListProps) => {
     const toast = useToast();
     const [accesses, setAccesses] = useState<Access[]>([]);
     const [isLoading, setIsLoading] = useState(true);
+    const [showReason, setShowReason] = useState(false);
 
     const getLinkAccesses = async (shortUrl: string) => {
         setIsLoading(true);
@@ -106,7 +111,7 @@ export const AccessesList = ({ shortUrl }: AccessesListProps) => {
 
     // Genera la URL del logo automáticamente desde el nombre del navegador
     const getBrowserLogoUrl = (browserName: string): string | null => {
-        if (browserName === 'Unknown') return null;
+        if (browserName === 'Unknown' || browserName === 'Other') return null;
         const slug = getBrowserSlug(browserName);
         return `https://cdn.simpleicons.org/${slug}`;
     };
@@ -123,6 +128,8 @@ export const AccessesList = ({ shortUrl }: AccessesListProps) => {
     };
 
     const getBrowserInfo = (userAgent: string) => {
+        // Blocked accesses carry the browser name instead of the user agent
+        if (userAgent === 'Other') return 'Other';
         if (userAgent.includes('Chrome')) return 'Chrome';
         if (userAgent.includes('Firefox')) return 'Firefox';
         if (userAgent.includes('Safari')) return 'Safari';
@@ -174,11 +181,13 @@ export const AccessesList = ({ shortUrl }: AccessesListProps) => {
             ) : (
                 <TbBrowser size={16} className="text-dark/40" />
             )}
-            <span className="text-xs font-bold">{browser}</span>
+            <span className="text-xs font-bold">{browser === 'Other' ? t('otherBrowser') : browser}</span>
         </div>
     );
 
-    const ipLabel = (access: Access) => (
+    const ipLabel = (access: Access) => !access.ip ? (
+        <span className="text-xs text-dark/30">—</span>
+    ) : (
         <code className="px-1.5 py-1 bg-dark/5 rounded-lg text-xs font-mono font-bold border border-dark/10">
             {anonymizeIp(access.ip)}
         </code>
@@ -206,6 +215,24 @@ export const AccessesList = ({ shortUrl }: AccessesListProps) => {
                 </div>
             ) : (
                 <TbUser size={14} className="text-dark/20" title="No Bot" />
+            )}
+        </div>
+    );
+
+    const blockedCount = accesses.filter((access) => access.blocked).length;
+
+    const statusLabel = (access: Access) => (
+        <div className="flex flex-col items-start gap-1 min-w-0">
+            {access.blocked ? (
+                <div className="px-1.5 py-0.5 bg-danger text-light rounded-lg flex items-center gap-1">
+                    <TbHandStop size={11} aria-hidden="true" />
+                    <span className="text-xs font-black whitespace-nowrap">{t('blocked')}</span>
+                </div>
+            ) : (
+                <span className="text-xs font-bold text-dark/70 whitespace-nowrap">{t('notBlocked')}</span>
+            )}
+            {access.blocked && showReason && (
+                <span className="text-xs text-dark/70 break-words max-w-full">{access.reason || t('noReason')}</span>
             )}
         </div>
     );
@@ -275,8 +302,26 @@ export const AccessesList = ({ shortUrl }: AccessesListProps) => {
                 className="flex items-center gap-2 mb-4"
             >
                 <TbWifi size={24} className="" />
-                <h3 className="text-xl font-black">{t('recentAccesses')} ({accesses.length})</h3>
+                <h3 className="text-xl font-black">{t('recentAccesses')} ({accesses.length - blockedCount})</h3>
             </motion.div>
+
+            {blockedCount > 0 && (
+                <div className="flex items-center justify-between gap-4 p-3 bg-dark/5 border border-dark/10 rounded-xl">
+                    <div className="min-w-0">
+                        <p className="text-sm font-bold">{t('blockedCount', { count: blockedCount })}</p>
+                        <p className="text-xs text-dark/70">{t('blockedHint')}</p>
+                    </div>
+                    <div className="flex items-center gap-2 flex-shrink-0">
+                        <span id="show-block-reason" className="text-xs font-bold">{t('showReason')}</span>
+                        <Switch
+                            size="sm"
+                            checked={showReason}
+                            onChange={setShowReason}
+                            aria-labelledby="show-block-reason"
+                        />
+                    </div>
+                </div>
+            )}
 
             {/* Desktop: table */}
             <div className="hidden md:block w-full overflow-x-auto rounded-2xl scrollbar-hide">
@@ -288,6 +333,9 @@ export const AccessesList = ({ shortUrl }: AccessesListProps) => {
                             </th>
                             <th className="px-2 py-2 text-center font-black italic text-xs">
                                 {t('source')}
+                            </th>
+                            <th className="px-2 py-2 text-left font-black italic text-xs">
+                                {t('status')}
                             </th>
                             {anyUtm && (
                                 <th className="px-2 py-2 text-left font-black italic text-xs">
@@ -327,6 +375,7 @@ export const AccessesList = ({ shortUrl }: AccessesListProps) => {
                                     <td className="px-2 py-2">
                                         <div className="flex justify-center">{sourceChip(access)}</div>
                                     </td>
+                                    <td className="px-2 py-2 max-w-48">{statusLabel(access)}</td>
                                     {anyUtm && <td className="px-2 py-2 max-w-48">{campaignLabel(access)}</td>}
                                     <td className="px-2 py-2">{countryLabel(access)}</td>
                                     <td className="px-2 py-2">{ipLabel(access)}</td>
@@ -352,6 +401,7 @@ export const AccessesList = ({ shortUrl }: AccessesListProps) => {
                                 {flags(access)}
                             </div>
                         </div>
+                        {statusLabel(access)}
                         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
                             {countryLabel(access)}
                             {browserLabel(getBrowserInfo(access.userAgent))}

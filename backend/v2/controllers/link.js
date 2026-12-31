@@ -21,6 +21,7 @@ const telegramService = require("../services/telegramService");
 const safeBrowsing = require("../services/safeBrowsing");
 const { freeHostWarning, accountAgeDays } = require("../utils/linkAbuse");
 const { recordLinkHit } = require("../utils/linkBurstAlert");
+const { trackBlockedAccess } = require("../utils/blockedAccess");
 const {
   DEFAULT_OG_TITLE,
   DEFAULT_OG_DESCRIPTION,
@@ -837,6 +838,7 @@ const redirectLink = async (req, res) => {
     // Evaluate link rules with timeout protection
     let action = null;
     let notifications = [];
+    let blockLabel = null;
 
     try {
       const RULE_EVALUATION_TIMEOUT = 5000; // 5 seconds max
@@ -855,6 +857,7 @@ const redirectLink = async (req, res) => {
       ]);
       action = evaluationResult.action;
       notifications = evaluationResult.notifications;
+      blockLabel = evaluationResult.blockLabel;
     } catch (ruleError) {
       logger.error("[CRITICAL] Rule evaluation failed", {
         shortUrl,
@@ -921,6 +924,7 @@ const redirectLink = async (req, res) => {
       case "block":
         // Do NOT increment counter for blocked requests
         // so access_count conditions remain accurate (e.g. "equals 10 → block" stays blocked)
+        await trackBlockedAccess(link, { userAgent, ip, country, isVpn, isDatacenter, source, blockLabel });
         return res.redirect(
           `${
             config.frontend.url
@@ -1161,7 +1165,7 @@ const verifyPasswordGate = async (req, res) => {
     let accessAllowed = true;
 
     try {
-      const { allowed, action, notifications } = await evaluateLinkRules(link, context, {
+      const { allowed, action, notifications, blockLabel } = await evaluateLinkRules(link, context, {
         skipActionTypes: ["password_gate"],
       });
       accessAllowed = allowed;
@@ -1184,6 +1188,10 @@ const verifyPasswordGate = async (req, res) => {
       switch (action.type) {
         case "block":
           finalUrl = `${config.frontend.url}/blocked?url=${shortUrl}&reason=${encodeURIComponent(action.reason || "")}`;
+          // Detected bots are never saved (redirectLink answers them earlier)
+          if (!isBot) {
+            await trackBlockedAccess(link, { userAgent, ip, country, isVpn, isDatacenter, source, blockLabel });
+          }
           break;
 
         case "redirect":
