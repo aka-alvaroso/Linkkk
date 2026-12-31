@@ -4,9 +4,6 @@
  */
 
 const multer = require('multer');
-// NOTE: installed file-type is v16.x (per package.json), whose API is
-// `fromBuffer` — not `fileTypeFromBuffer` (that name only exists in v17+).
-const { fromBuffer: fileTypeFromBuffer } = require('file-type');
 const { errorResponse } = require('../utils/response');
 
 // Allowed MIME types
@@ -58,10 +55,27 @@ const upload = multer({
 });
 
 /**
+ * Image type according to the first bytes of the file. Only fixed positions
+ * are compared and nothing else is parsed, so the content of the file cannot
+ * affect how long this takes.
+ * @param {Buffer} buffer
+ * @returns {string|null} One of ALLOWED_MIME_TYPES, or null
+ */
+const detectImageType = (buffer) => {
+  const header = buffer.subarray(0, 12).toString('latin1');
+
+  if (header.startsWith('\x89PNG\r\n\x1a\n')) return 'image/png';
+  if (header.startsWith('\xff\xd8\xff')) return 'image/jpeg';
+  if (header.startsWith('GIF87a') || header.startsWith('GIF89a')) return 'image/gif';
+  if (header.startsWith('RIFF') && header.slice(8) === 'WEBP') return 'image/webp';
+  return null;
+};
+
+/**
  * Validate file MIME type using magic bytes
  * More secure than relying on file extension
  */
-const validateRealMimeType = async (req, res, next) => {
+const validateRealMimeType = (req, res, next) => {
   if (!req.file) {
     return errorResponse(res, {
       code: 'FILE_REQUIRED',
@@ -70,27 +84,19 @@ const validateRealMimeType = async (req, res, next) => {
     });
   }
 
-  try {
-    const fileType = await fileTypeFromBuffer(req.file.buffer);
+  const mime = detectImageType(req.file.buffer);
 
-    if (!fileType || !ALLOWED_MIME_TYPES.includes(fileType.mime)) {
-      return errorResponse(res, {
-        code: 'INVALID_FILE_TYPE',
-        message:
-          'Invalid file type detected. Only PNG, JPG, GIF, WEBP are allowed.',
-        statusCode: 400,
-      });
-    }
-
-    req.file.validatedMime = fileType.mime;
-    next();
-  } catch (error) {
+  if (!mime) {
     return errorResponse(res, {
-      code: 'FILE_VALIDATION_ERROR',
-      message: 'Failed to validate file type',
+      code: 'INVALID_FILE_TYPE',
+      message:
+        'Invalid file type detected. Only PNG, JPG, GIF, WEBP are allowed.',
       statusCode: 400,
     });
   }
+
+  req.file.validatedMime = mime;
+  next();
 };
 
 /**

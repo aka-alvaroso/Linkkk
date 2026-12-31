@@ -7,7 +7,11 @@ const {
 const { successResponse, errorResponse } = require("../utils/response");
 const ERRORS = require("../constants/errorCodes");
 const { getLimitsForUser } = require("../utils/limits");
-const { hashPassword } = require("../utils/password");
+const {
+  hashPassword,
+  isPasswordHash,
+  isServerPasswordHash,
+} = require("../utils/password");
 const telegramService = require("../services/telegramService");
 
 // Helper: Check link access
@@ -41,6 +45,33 @@ const checkLinkAccess = async (shortUrl, user, guest) => {
   return { link, hasAccess: true };
 };
 
+// Passwords are only ever hashed here. A value that is already a hash is
+// accepted in a single case: the web form sends back the stored one when the
+// password was not changed.
+const isUnchangedPassword = (value, storedHashes) =>
+  isServerPasswordHash(value) && storedHashes.includes(value);
+
+// Helper: issues for the actions of a rule whose password arrives already hashed
+const findPasswordIssues = ({ action, elseAction }, storedHashes = [], path = []) =>
+  Object.entries({ action, elseAction })
+    .filter(([, value]) => value?.type === "password_gate")
+    .filter(([, value]) => {
+      const { passwordHash } = value.settings;
+      return isPasswordHash(passwordHash) && !isUnchangedPassword(passwordHash, storedHashes);
+    })
+    .map(([name]) => ({
+      field: [...path, name, "settings", "passwordHash"].join("."),
+      message: "Enter the password again",
+    }));
+
+// Helper: settings of an action ready to be stored, with its password hashed
+const toStoredSettings = async (action, storedHashes = []) => {
+  const settings = action?.settings || null;
+  if (action?.type !== "password_gate" || !settings) return settings;
+  if (isUnchangedPassword(settings.passwordHash, storedHashes)) return settings;
+  return { ...settings, passwordHash: await hashPassword(settings.passwordHash) };
+};
+
 // ============================================
 // CRUD OPERATIONS
 // ============================================
@@ -69,6 +100,11 @@ const createLinkRule = async (req, res) => {
 
   const { name, priority, enabled, match, conditions, action, elseAction } = validate.data;
 
+  const passwordIssues = findPasswordIssues(validate.data);
+  if (passwordIssues.length > 0) {
+    return errorResponse(res, ERRORS.INVALID_DATA, passwordIssues);
+  }
+
   // Check limits based on user type
   const limits = getLimitsForUser(user, guest);
 
@@ -89,23 +125,8 @@ const createLinkRule = async (req, res) => {
   }
 
   try {
-    // Hash password if action is password_gate
-    let actionSettings = action.settings || {};
-    if (action.type === 'password_gate' && actionSettings.passwordHash) {
-      actionSettings = {
-        ...actionSettings,
-        passwordHash: await hashPassword(actionSettings.passwordHash)
-      };
-    }
-
-    // Hash password in elseAction if needed
-    let elseActionSettings = elseAction?.settings || null;
-    if (elseAction?.type === 'password_gate' && elseActionSettings?.passwordHash) {
-      elseActionSettings = {
-        ...elseActionSettings,
-        passwordHash: await hashPassword(elseActionSettings.passwordHash)
-      };
-    }
+    const actionSettings = (await toStoredSettings(action)) || {};
+    const elseActionSettings = await toStoredSettings(elseAction);
 
     // Create rule with conditions
     const rule = await prisma.linkRule.create({
@@ -256,6 +277,15 @@ const updateLinkRule = async (req, res) => {
       return errorResponse(res, ERRORS.RULE_NOT_FOUND);
     }
 
+    const storedHashes = [
+      existingRule.actionSettings?.passwordHash,
+      existingRule.elseActionSettings?.passwordHash,
+    ].filter(Boolean);
+    const passwordIssues = findPasswordIssues(validate.data, storedHashes);
+    if (passwordIssues.length > 0) {
+      return errorResponse(res, ERRORS.INVALID_DATA, passwordIssues);
+    }
+
     // Conditions limit (skipped if unlimited). A rule that is already over the
     // limit, for example one created on PRO and kept after the plan ended, stays
     // editable as long as the edit does not ADD conditions. Otherwise the owner
@@ -284,31 +314,11 @@ const updateLinkRule = async (req, res) => {
     if (match !== undefined) updateData.match = match;
     if (action) {
       updateData.actionType = action.type;
-      let actionSettings = action.settings || {};
-      // Hash password if action is password_gate and password is not already hashed
-      if (action.type === 'password_gate' && actionSettings.passwordHash) {
-        // Only hash if it's not already a bcrypt hash (bcrypt hashes start with $2)
-        const isAlreadyHashed = actionSettings.passwordHash.startsWith('$2');
-        actionSettings = {
-          ...actionSettings,
-          passwordHash: isAlreadyHashed ? actionSettings.passwordHash : await hashPassword(actionSettings.passwordHash)
-        };
-      }
-      updateData.actionSettings = actionSettings;
+      updateData.actionSettings = (await toStoredSettings(action, storedHashes)) || {};
     }
     if (elseAction !== undefined) {
       updateData.elseActionType = elseAction?.type || null;
-      let elseActionSettings = elseAction?.settings || null;
-      // Hash password in elseAction if needed
-      if (elseAction?.type === 'password_gate' && elseActionSettings?.passwordHash) {
-        // Only hash if it's not already a bcrypt hash (bcrypt hashes start with $2)
-        const isAlreadyHashed = elseActionSettings.passwordHash.startsWith('$2');
-        elseActionSettings = {
-          ...elseActionSettings,
-          passwordHash: isAlreadyHashed ? elseActionSettings.passwordHash : await hashPassword(elseActionSettings.passwordHash)
-        };
-      }
-      updateData.elseActionSettings = elseActionSettings;
+      updateData.elseActionSettings = await toStoredSettings(elseAction, storedHashes);
     }
 
     // Update rule
@@ -417,11 +427,21 @@ const createMultipleLinkRules = async (req, res) => {
 
   const { rules } = validate.data;
 
+  const passwordIssues = rules.flatMap((rule, index) =>
+    findPasswordIssues(rule, [], ["rules", index])
+  );
+  if (passwordIssues.length > 0) {
+    return errorResponse(res, ERRORS.INVALID_DATA, passwordIssues);
+  }
+
   try {
     const createdRules = [];
 
     // Create each rule in a transaction
     for (const ruleData of rules) {
+      const actionSettings = (await toStoredSettings(ruleData.action)) || {};
+      const elseActionSettings = await toStoredSettings(ruleData.elseAction);
+
       const rule = await prisma.linkRule.create({
         data: {
           linkId: link.id,
@@ -429,9 +449,9 @@ const createMultipleLinkRules = async (req, res) => {
           enabled: ruleData.enabled ?? true,
           match: ruleData.match ?? "AND",
           actionType: ruleData.action.type,
-          actionSettings: ruleData.action.settings || {},
+          actionSettings,
           elseActionType: ruleData.elseAction?.type,
-          elseActionSettings: ruleData.elseAction?.settings || null,
+          elseActionSettings,
         },
       });
 

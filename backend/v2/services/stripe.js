@@ -99,19 +99,48 @@ const constructWebhookEvent = (payload, signature) => {
   );
 };
 
+// Someone is waiting for the answer, so do not use the 80 seconds of the library
+const REQUEST_OPTIONS = { timeout: 10000, maxNetworkRetries: 1 };
+
+const hasEnded = (subscription) =>
+  ['canceled', 'incomplete_expired'].includes(subscription.status);
+
 /**
- * Cancel a subscription at period end
+ * Cancel a subscription at period end. Safe to repeat.
+ * Throws if Stripe fails or cannot be reached.
  * @param {string} subscriptionId - Stripe Subscription ID
- * @returns {Promise<Object>} Updated subscription
+ * @returns {Promise<'canceled'|'not_canceled'|'missing'>} 'canceled' if it will
+ *   not renew (or had already ended), 'missing' if Stripe does not know it
  */
 const cancelSubscriptionAtPeriodEnd = async (subscriptionId) => {
   const stripeInstance = initializeStripe();
 
-  const subscription = await stripeInstance.subscriptions.update(subscriptionId, {
-    cancel_at_period_end: true,
-  });
+  try {
+    const subscription = await stripeInstance.subscriptions.update(
+      subscriptionId,
+      { cancel_at_period_end: true },
+      REQUEST_OPTIONS
+    );
+    return subscription.cancel_at_period_end || hasEnded(subscription)
+      ? 'canceled'
+      : 'not_canceled';
+  } catch (error) {
+    if (error.type !== 'StripeInvalidRequestError') throw error;
+  }
 
-  return subscription;
+  // Stripe refuses the change both for a subscription that already ended and for
+  // one that never existed, so look at it to tell them apart.
+  try {
+    const subscription = await stripeInstance.subscriptions.retrieve(
+      subscriptionId,
+      {},
+      REQUEST_OPTIONS
+    );
+    return hasEnded(subscription) ? 'canceled' : 'not_canceled';
+  } catch (error) {
+    if (error.code === 'resource_missing') return 'missing';
+    throw error;
+  }
 };
 
 /**

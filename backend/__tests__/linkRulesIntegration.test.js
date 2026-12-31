@@ -9,7 +9,6 @@
 
 const request = require('supertest');
 const { app, createTestUser, createTestLink, prisma } = require('./helpers');
-const { hashPassword } = require('../v2/utils/password');
 
 describe('Link Rules Integration (E2E)', () => {
 
@@ -145,7 +144,7 @@ describe('Link Rules Integration (E2E)', () => {
       const { user, token } = await createTestUser('test_password_gate', 'password_gate@test.com');
       const link = await createTestLink(user.id, null, 'https://secret.com');
 
-      const passwordHash = await hashPassword('secret123');
+      const passwordHash = 'secret123';
 
       // Create rule: require password for mobile devices
       await request(app)
@@ -227,7 +226,7 @@ describe('Link Rules Integration (E2E)', () => {
       const { user, token } = await createTestUser('test_password_wrong', 'password_wrong@test.com');
       const link = await createTestLink(user.id, null, 'https://secret.com');
 
-      const passwordHash = await hashPassword('secret123');
+      const passwordHash = 'secret123';
 
       await request(app)
         .post(`/link/${link.shortUrl}/rules`)
