@@ -291,7 +291,8 @@ const notifySettingsSchema = z.object({
 
 // Password gate action settings
 const passwordGateSettingsSchema = z.object({
-  passwordHash: z.string().min(1),
+  // The new password as typed, or the stored value when it was not changed
+  passwordHash: z.string().min(1).max(128),
   hint: z
     .string()
     .max(200)
@@ -365,8 +366,22 @@ const updateLinkRuleSchema = z.object({
 // BATCH OPERATIONS
 // ============================================
 
+// Hashing a password is slow on purpose, so one request can only ask for a few
+const MAX_PASSWORDS_PER_BATCH = 5;
+
+const countPasswords = (rules) =>
+  rules
+    .flatMap((rule) => [rule.action, rule.elseAction])
+    .filter((action) => action?.type === "password_gate").length;
+
 const createMultipleLinkRulesSchema = z.object({
-  rules: z.array(createLinkRuleSchema).min(1).max(20),
+  rules: z
+    .array(createLinkRuleSchema)
+    .min(1)
+    .max(20)
+    .refine((rules) => countPasswords(rules) <= MAX_PASSWORDS_PER_BATCH, {
+      message: `At most ${MAX_PASSWORDS_PER_BATCH} passwords can be set at once`,
+    }),
 });
 
 // ============================================
