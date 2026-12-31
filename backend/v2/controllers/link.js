@@ -14,6 +14,7 @@ const { evaluateLinkRules, detectDevice } = require("../utils/linkRulesEngine");
 const { comparePassword } = require("../utils/password");
 const { sanitizeQueryParams, extractUtm, escapeParamForHtml } = require("../utils/queryParamsSanitizer");
 const { forwardedUrl } = require("../utils/forwardParams");
+const { toStorableText } = require("../utils/text");
 const { sendRuleNotificationEmail } = require("../services/emailService");
 const { publish } = require("../realtime/broadcaster");
 const telegramService = require("../services/telegramService");
@@ -27,6 +28,9 @@ const {
   DEFAULT_OG_SITE_NAME,
 } = require("../constants/defaultMetadata");
 
+// Real browsers stay well under this; the header itself can be up to 16 KB
+const MAX_STORED_USER_AGENT = 512;
+
 /**
  * Records an Access row and increments the link's click/scan counter
  * atomically, then publishes the result to the link owner's realtime stream
@@ -35,15 +39,29 @@ const {
  * and the unknown-action fallback all shared this same block before.
  *
  * Guest-owned links have no userId, so there's nothing to publish to.
+ *
+ * Never throws: a visit that can't be saved is logged, and the visitor still
+ * reaches the destination.
  */
-const trackAccess = async (link, { userAgent, ip, country, isVpn, isBot, isDatacenter = false, source, device, utm = {} }) => {
+const trackAccess = async (link, visit) => {
+  try {
+    await saveAccess(link, visit);
+  } catch (error) {
+    logger.error("Failed to save access", {
+      shortUrl: link.shortUrl,
+      error: error.message,
+    });
+  }
+};
+
+const saveAccess = async (link, { userAgent, ip, country, isVpn, isBot, isDatacenter = false, source, device, utm = {} }) => {
   const counterField = source === "qr" ? "scanCount" : "accessCount";
 
   const updatedLink = await prisma.$transaction(async (tx) => {
     await tx.access.create({
       data: {
         linkId: link.id,
-        userAgent: userAgent || "Unknown",
+        userAgent: toStorableText(userAgent || "Unknown", MAX_STORED_USER_AGENT),
         ip,
         country,
         isVPN: isVpn,
