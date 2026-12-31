@@ -6,6 +6,9 @@
 // Load environment variables for tests
 require('dotenv').config();
 
+// Must stay ahead of everything that opens or cleans the database
+require('./testDatabaseGuard').assertDisposableDatabase(process.env.DATABASE_URL);
+
 // Mock external geolocation API (must be before any imports that use it).
 // Keeps every other real export (e.g. getClientIp) so the mock doesn't
 // silently drift out of sync as utils/access.js grows.
