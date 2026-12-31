@@ -35,11 +35,11 @@ describe('Saving a visit', () => {
   const visit = (link, userAgent = BROWSER_UA) =>
     request(app).get(`/r/${link.shortUrl}`).set('User-Agent', userAgent);
 
-  const unlock = (link, userAgent = BROWSER_UA) =>
+  const unlock = (link, userAgent = BROWSER_UA, body = {}) =>
     request(app)
       .post(`/link/${link.shortUrl}/verify-password`)
       .set('User-Agent', userAgent)
-      .send({ password: PASSWORD });
+      .send({ password: PASSWORD, ...body });
 
   describe('when the database rejects it', () => {
     beforeEach(() => {
@@ -77,6 +77,92 @@ describe('Saving a visit', () => {
 
     expect(response.headers.location).toBe(DESTINATION);
     expect(await prisma.access.count({ where: { linkId: link.id } })).toBe(0);
+  });
+
+  describe('unusual data sent by the visitor', () => {
+    const EMOJI = '😀';
+    const HALF = EMOJI[0];
+    const VISIT_LIMIT = 2;
+    // Header bytes reach the server as single-byte characters
+    const asHeader = (text) => Buffer.from(text).toString('latin1');
+
+    const limitRule = {
+      priority: 5,
+      actionType: 'block_access',
+      actionSettings: { reason: 'Limit' },
+      conditions: { create: [{ field: 'access_count', operator: 'equals', value: VISIT_LIMIT }] },
+    };
+
+    /** Sends four visits and checks that exactly the allowed ones got in, saved and counted. */
+    const expectLimitToHold = async (link, open) => {
+      const destinations = [];
+      for (let i = 0; i < VISIT_LIMIT + 2; i++) destinations.push(await open());
+
+      expect(destinations.map((url) => url.includes('/blocked'))).toEqual([false, false, true, true]);
+      expect(destinations[0]).toBe(DESTINATION);
+      expect(await prisma.access.count({ where: { linkId: link.id } })).toBe(VISIT_LIMIT);
+      expect((await prisma.link.findUnique({ where: { id: link.id } })).accessCount).toBe(VISIT_LIMIT);
+    };
+
+    it.each([
+      ['an emoji across the cut of a campaign', { query: { utm_source: 'a'.repeat(254) + EMOJI } }],
+      ['only emojis', { query: { utm_campaign: EMOJI.repeat(250) } }],
+      ['letters that grow in lowercase', { query: { utm_term: 'İ'.repeat(500) } }],
+      ['a null character', { query: { utm_medium: 'a\0b' } }],
+      ['bytes that are not text', { rawQuery: 'utm_source=%ED%A0%BD&utm_medium=%FF%00' }],
+      ['the same parameter twice', { rawQuery: 'utm_source=a&utm_source=b&utm_medium[x]=1' }],
+      ['every campaign field full', {
+        query: Object.fromEntries(
+          ['source', 'medium', 'campaign', 'term'].map((k) => [`utm_${k}`, EMOJI.repeat(225)])
+        ),
+      }],
+      ['an emoji across the cut of the user agent', {
+        headers: { 'User-Agent': asHeader(BROWSER_UA.padEnd(510, 'x') + EMOJI.repeat(5)) },
+      }],
+      ['a user agent that is not text', { headers: { 'User-Agent': `${BROWSER_UA}\xff\xfe\x80` } }],
+      ['a very long user agent', { headers: { 'User-Agent': BROWSER_UA.padEnd(12000, 'x') } }],
+      ['strange headers', {
+        headers: {
+          'CF-Connecting-IP': asHeader(`${EMOJI}, not an ip `.repeat(100)),
+          'X-Forwarded-For': 'nonsense, ,;',
+          Referer: '\xff',
+          'Accept-Language': '\xff'.repeat(300),
+        },
+      }],
+    ])('keeps counting with %s', async (_, { query = {}, rawQuery = '', headers = {} }) => {
+      const link = await createTestLink(user.id, null, DESTINATION);
+      await prisma.linkRule.create({ data: { linkId: link.id, ...limitRule } });
+
+      await expectLimitToHold(link, async () => {
+        const response = await request(app)
+          .get(`/r/${link.shortUrl}${rawQuery && `?${rawQuery}`}`)
+          .query(query)
+          .set({ 'User-Agent': BROWSER_UA, ...headers });
+        expect(response.status).toBe(302);
+        return response.headers.location;
+      });
+    });
+
+    it.each([
+      ['half an emoji', { utm_source: HALF }],
+      ['half an emoji inside the text', { utm_source: `news${HALF}letter`, other: HALF }],
+      ['an emoji across the cut', { utm_campaign: 'a'.repeat(254) + EMOJI }],
+      ['a null character', { utm_source: 'a\0b' }],
+      ['a null character between two halves', { utm_source: `${EMOJI[0]}\0${EMOJI[1]}` }],
+      ['values that are not text', { utm_source: { a: 1 }, utm_medium: ['x'], utm_term: 5 }],
+      ['something that is not a list of parameters', HALF],
+    ])('keeps counting after a password with %s', async (_, params) => {
+      const link = await createGatedLink();
+      await prisma.linkRule.create({ data: { linkId: link.id, ...limitRule } });
+      // The original code failed here before saving, when passing them on
+      await prisma.link.update({ where: { id: link.id }, data: { forwardParams: true } });
+
+      await expectLimitToHold(link, async () => {
+        const response = await unlock(link, BROWSER_UA, { params });
+        expect(response.status).toBe(200);
+        return response.body.data.url.replace(/^(https:\/\/example\.com\/destination)\?.*/, '$1');
+      });
+    });
   });
 
   describe('user agent', () => {

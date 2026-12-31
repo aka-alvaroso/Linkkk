@@ -57,6 +57,18 @@ describe("extractUtm", () => {
     expect(extractUtm({ utm_source: "a".repeat(400) }).utmSource).toHaveLength(255);
   });
 
+  it("caps by whole characters, also when lowercasing makes the text longer", () => {
+    expect(extractUtm({ utm_source: "a".repeat(254) + "😀b" }).utmSource).toBe("a".repeat(254) + "😀");
+    expect([...extractUtm({ utm_source: "İ".repeat(255) }).utmSource]).toHaveLength(255);
+  });
+
+  it("drops broken characters, and blocks what is left if it became a template", () => {
+    const half = "😀"[0];
+    expect(sanitizeQueryParams({ utm_source: `news${half}letter` }).params.utm_source).toBe("newsletter");
+    expect(sanitizeQueryParams({ utm_source: half })).toEqual({ params: {}, droppedCount: 1 });
+    expect(sanitizeQueryParams({ utm_source: `{${half}{longUrl}${half}}` }).params).toEqual({});
+  });
+
   it("composes with the sanitizer, dropping unsafe values", () => {
     const { params } = sanitizeQueryParams({ utm_source: "{{evil}}", utm_medium: "social" });
     const utm = extractUtm(params);

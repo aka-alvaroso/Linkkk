@@ -14,6 +14,7 @@ const { evaluateLinkRules, detectDevice } = require("../utils/linkRulesEngine");
 const { comparePassword } = require("../utils/password");
 const { sanitizeQueryParams, extractUtm, escapeParamForHtml } = require("../utils/queryParamsSanitizer");
 const { forwardedUrl } = require("../utils/forwardParams");
+const { toStorableText } = require("../utils/text");
 const { sendRuleNotificationEmail } = require("../services/emailService");
 const { publish } = require("../realtime/broadcaster");
 const telegramService = require("../services/telegramService");
@@ -61,7 +62,7 @@ const saveAccess = async (link, { userAgent, ip, country, isVpn, isBot, isDatace
     await tx.access.create({
       data: {
         linkId: link.id,
-        userAgent: (userAgent || "Unknown").slice(0, MAX_STORED_USER_AGENT),
+        userAgent: toStorableText(userAgent || "Unknown", MAX_STORED_USER_AGENT),
         ip,
         country,
         isVPN: isVpn,
