@@ -2,6 +2,7 @@ const prisma = require("../prisma/client");
 const { successResponse, errorResponse } = require("../utils/response");
 const ERRORS = require("../constants/errorCodes");
 const { buildUtmBreakdown } = require("../utils/utmStats");
+const { parseBrowser } = require("../utils/browser");
 
 const getLinkAccesses = async (req, res) => {
   const user = req.user;
@@ -32,16 +33,32 @@ const getLinkAccesses = async (req, res) => {
     }
 
     // Query all accesses (retention is enforced by the nightly cleanup job)
-    const accesses = await prisma.access.findMany({
-      where: {
-        linkId: link.id,
-      },
-      orderBy: {
-        createdAt: 'desc',
-      },
-    });
+    const [accesses, blockedAccesses] = await Promise.all([
+      prisma.access.findMany({
+        where: {
+          linkId: link.id,
+        },
+        orderBy: {
+          createdAt: 'desc',
+        },
+      }),
+      prisma.blockedAccess.findMany({ where: { linkId: link.id } }),
+    ]);
 
-    return successResponse(res, accesses);
+    const list = [
+      ...accesses.map((access) => ({ ...access, blocked: false })),
+      // Same shape as an access. Ids are prefixed because each table has its
+      // own, and only the browser name was kept from the user agent.
+      ...blockedAccesses.map(({ id, browser, ...blocked }) => ({
+        ...blocked,
+        id: `blocked-${id}`,
+        userAgent: browser,
+        isBot: false,
+        blocked: true,
+      })),
+    ].sort((a, b) => b.createdAt - a.createdAt);
+
+    return successResponse(res, list);
   } catch (error) {
     console.error("Error fetching accesses:", error);
     return errorResponse(res, ERRORS.INTERNAL_ERROR);
@@ -86,15 +103,6 @@ const getDemoAccesses = async (req, res) => {
     console.error("Error fetching demo accesses:", error);
     return errorResponse(res, ERRORS.INTERNAL_ERROR);
   }
-};
-
-const parseBrowser = (userAgent) => {
-  if (!userAgent) return 'Unknown';
-  if (userAgent.includes('Chrome') && !userAgent.includes('Edg')) return 'Chrome';
-  if (userAgent.includes('Firefox')) return 'Firefox';
-  if (userAgent.includes('Safari') && !userAgent.includes('Chrome')) return 'Safari';
-  if (userAgent.includes('Edg')) return 'Edge';
-  return 'Other';
 };
 
 const getLinkStats = async (req, res) => {

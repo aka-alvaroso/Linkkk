@@ -622,6 +622,7 @@ const isMutedForDatacenter = (rule, notification, context) =>
  * @param {Object} options - { skipActionTypes: string[] }
  * @returns {Promise<Object>} - { allowed: boolean, action: Object, notifications: Object[] }
  *   `notifications` entries are notify actions tagged with the `ruleId` that produced them.
+ *   When blocked, `blockLabel` is what tells the owner why: the reason set in the rule, or its name.
  */
 const evaluateLinkRules = async (link, context, options = {}) => {
   const { skipActionTypes = [] } = options;
@@ -687,6 +688,11 @@ const evaluateLinkRules = async (link, context, options = {}) => {
 
     // Check if action blocks access
     const allowed = result.type !== "block";
+
+    if (!allowed) {
+      const blockLabel = actionSettings?.reason || rule.name || null;
+      return { allowed, action: result, notifications, blockLabel };
+    }
 
     return { allowed, action: result, notifications };
   }

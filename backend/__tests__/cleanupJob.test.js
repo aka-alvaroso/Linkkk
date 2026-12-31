@@ -373,6 +373,60 @@ describe('Cleanup Job', () => {
     });
   });
 
+  describe('Blocked Access Records Cleanup', () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const RETENTION_DAYS = planLimits.user.linkAnalytics.linkAccessesDuration;
+
+    const createLinkWithBlocks = async (shortUrl, owner) => {
+      const link = await prisma.link.create({
+        data: { shortUrl, longUrl: 'https://example.com', ...owner }
+      });
+      for (const daysAgo of [RETENTION_DAYS + 0.1, RETENTION_DAYS - 0.1]) {
+        await prisma.blockedAccess.create({
+          data: {
+            linkId: link.id,
+            ip: '203.0.113.0',
+            country: 'US',
+            browser: 'Chrome',
+            source: 'direct',
+            createdAt: new Date(Date.now() - daysAgo * DAY)
+          }
+        });
+      }
+      return link;
+    };
+
+    const countBlocks = (link) => prisma.blockedAccess.count({ where: { linkId: link.id } });
+
+    it('should delete those of STANDARD users after 30 days and keep all of PRO users', async () => {
+      const proUser = await prisma.user.create({
+        data: { username: 'test_cleanup_pro', email: 'test_cleanup_pro@test.com', role: 'PRO' }
+      });
+      const standardLink = await createLinkWithBlocks('blockstandard', { userId: testUser.id });
+      const proLink = await createLinkWithBlocks('blockpro', { userId: proUser.id });
+
+      const result = await cleanupExpiredGuestLinks();
+
+      expect(await countBlocks(standardLink)).toBe(1);
+      expect(await countBlocks(proLink)).toBe(2);
+      expect(result.userBlockedAccesses).toBe(1);
+    });
+
+    it('should delete those of guests with their link', async () => {
+      const expired = new Date(Date.now() - (planLimits.guest.linkExpiration + 0.1) * DAY);
+      const expiredLink = await createLinkWithBlocks('blockguestold', {
+        guestSessionId: guestSession1.id,
+        createdAt: expired
+      });
+      const recentLink = await createLinkWithBlocks('blockguestnew', { guestSessionId: guestSession2.id });
+
+      await cleanupExpiredGuestLinks();
+
+      expect(await countBlocks(expiredLink)).toBe(0);
+      expect(await countBlocks(recentLink)).toBe(2);
+    });
+  });
+
   describe('Edge Cases', () => {
     it('should handle empty database gracefully', async () => {
       // Clean everything
