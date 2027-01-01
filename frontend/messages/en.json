@@ -240,6 +240,7 @@
       "pleaseRetry": "Please try the OAuth flow again"
     },
     "Login": {
+      "sessionExpired": "Your session has expired. Log in again to continue",
       "emailPlaceholder": "Email or username",
       "passwordPlaceholder": "Password",
       "togglePasswordTitle": "Toggle password visibility",
@@ -778,10 +779,24 @@
     "tabDomains": "Domains",
     "planFreeName": "Free",
     "currentPassword": "Current password",
-    "currentPasswordHint": "If you signed in with Google or GitHub and don't have a password yet, leave it blank.",
     "forgotPasswordLink": "Forgot it?",
-    "toastCurrentPasswordRequired": "Enter your current password to change it",
-    "toastCurrentPasswordInvalid": "The current password is incorrect"
+    "toastCurrentPasswordRequired": "Enter your current password",
+    "toastCurrentPasswordInvalid": "The current password is incorrect",
+    "toastConfirmationRequired": "Confirm that it is you first",
+    "toastTooManyAttempts": "Too many attempts. Wait 15 minutes and try again",
+    "toastEmailTaken": "Another account already uses that email",
+    "toastConfirmed": "Confirmed. You have 5 minutes to make the change",
+    "toastConfirmCanceled": "You canceled the confirmation. Nothing has changed",
+    "toastConfirmExpired": "That confirmation no longer works: it took too long or you started another one. Confirm again",
+    "toastSessionExpired": "Your session has expired. Log in again to make the change",
+    "toastEmailSame": "That is already your email. Enter the new one to change it",
+    "toastNotConfirmed": "We could not confirm it. Use the same account you sign in to Linkkk with",
+    "ownerReasonEmail": "We ask for it to change your email.",
+    "ownerReasonPassword": "We ask for it to change your password.",
+    "ownerReasonDelete": "We ask for it to delete your account.",
+    "ownerConfirmReason": "Your account has no password. Confirm with {provider} that it is you before making the change.",
+    "ownerConfirm": "Confirm with {provider}",
+    "ownerConfirmed": "Confirmed with {provider}. You can make the change now."
   },
   "CustomDomains": {
     "title": "Custom Domain",

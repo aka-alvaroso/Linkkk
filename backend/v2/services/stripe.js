@@ -189,10 +189,11 @@ const cancelSubscriptionImmediately = async (subscriptionId) => {
   const stripeInstance = initializeStripe();
 
   try {
-    await stripeInstance.subscriptions.cancel(subscriptionId, {
-      invoice_now: false,
-      prorate: false,
-    });
+    await stripeInstance.subscriptions.cancel(
+      subscriptionId,
+      { invoice_now: false, prorate: false },
+      REQUEST_OPTIONS
+    );
   } catch (error) {
     if (error.code === 'resource_missing') return;
     throw error;

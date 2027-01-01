@@ -23,6 +23,7 @@ const {
   googleCallback,
   githubAuth,
   githubCallback,
+  confirmOAuth,
   linkOAuthAccount,
   sendFeedback,
   forgotPassword,
@@ -46,6 +47,7 @@ router.post(
 router.post("/reset-password", resetPasswordLimiter, resetPassword);
 
 // OAuth routes
+router.get("/oauth/confirm", oauthLimiter, optionalAuth, confirmOAuth);
 router.get("/oauth/google", oauthLimiter, googleAuth);
 router.get("/callback/google", oauthLimiter, optionalGuest, googleCallback);
 router.get("/oauth/github", oauthLimiter, githubAuth);

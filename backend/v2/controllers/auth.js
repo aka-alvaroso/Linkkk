@@ -13,6 +13,15 @@ const {
 } = require("../validators/auth");
 const { hashPassword, passwordChangeCutoff } = require("../utils/password");
 const { sendPasswordResetEmail } = require("../services/emailService");
+const {
+  ACTIONS,
+  startConfirmation,
+  returnedConfirmation,
+  startedConfirmation,
+  finishConfirmation,
+  forgetStart,
+} = require("../utils/accountOwner");
+const { noticePasswordChanged } = require("../utils/accountNotices");
 const config = require("../config/environment");
 const { getClientIp } = require("../utils/clientIp");
 const { sanitizeIp } = require("../utils/logSanitizer");
@@ -343,16 +352,26 @@ const forgotPassword = async (req, res) => {
     const token = crypto.randomBytes(32).toString("hex");
 
     // A new request replaces any earlier link
-    await prisma.$transaction([
-      prisma.passwordResetToken.deleteMany({ where: { userId: user.id } }),
-      prisma.passwordResetToken.create({
+    const issued = await prisma.$transaction(async (tx) => {
+      // Takes turns with a change of email: the address that is leaving must
+      // not receive a link once it is no longer the one of the account
+      const same = await tx.user.updateMany({
+        where: { id: user.id, email: user.email },
+        data: { email: user.email },
+      });
+      if (same.count !== 1) return false;
+
+      await tx.passwordResetToken.deleteMany({ where: { userId: user.id } });
+      await tx.passwordResetToken.create({
         data: {
           userId: user.id,
           tokenHash: hashResetToken(token),
           expiresAt: new Date(Date.now() + RESET_TOKEN_TTL_MS),
         },
-      }),
-    ]);
+      });
+      return true;
+    });
+    if (!issued) return;
 
     const resetUrl = `${config.frontend.url}/auth/reset-password?token=${token}`;
     await sendPasswordResetEmail({ toEmail: user.email, resetUrl, locale });
@@ -404,7 +423,7 @@ const resetPassword = async (req, res) => {
     const now = new Date();
     const cutoff = passwordChangeCutoff();
 
-    const userId = await prisma.$transaction(async (tx) => {
+    const account = await prisma.$transaction(async (tx) => {
       // Claiming the token and checking it is one atomic statement, so two
       // simultaneous requests cannot both use the same link.
       const claimed = await tx.passwordResetToken.updateMany({
@@ -415,7 +434,7 @@ const resetPassword = async (req, res) => {
 
       const record = await tx.passwordResetToken.findUnique({
         where: { tokenHash },
-        select: { userId: true, user: { select: { blockedAt: true } } },
+        select: { userId: true, user: { select: { blockedAt: true, email: true } } },
       });
 
       // A link issued before the ban must not be usable afterwards. The
@@ -435,12 +454,14 @@ const resetPassword = async (req, res) => {
         where: { userId: record.userId },
       });
 
-      return record.userId;
+      return { userId: record.userId, email: record.user.email };
     });
 
-    if (!userId) {
+    if (!account) {
       return errorResponse(res, ERRORS.INVALID_RESET_TOKEN);
     }
+    const { userId } = account;
+    noticePasswordChanged(userId, account.email);
 
     // The browser that reset the password may hold an old session too
     res.clearCookie("token", {
@@ -561,6 +582,9 @@ const googleAuth = async (req, res) => {
 
 // Processes the OAuth callback from Google
 const googleCallback = async (req, res) => {
+  const returned = returnedConfirmation(req);
+  if (returned) return confirmAccount(req, res, returned, "google");
+
   try {
     const { code, state } = req.query;
     const storedState = req.cookies.oauth_state;
@@ -790,6 +814,9 @@ const githubAuth = async (req, res) => {
 
 // Processes the OAuth callback from GitHub
 const githubCallback = async (req, res) => {
+  const returned = returnedConfirmation(req);
+  if (returned) return confirmAccount(req, res, returned, "github");
+
   try {
     const { code, state } = req.query;
     const storedState = req.cookies.oauth_state;
@@ -982,6 +1009,53 @@ const githubCallback = async (req, res) => {
       tags: { type: "oauth-callback" },
     });
     return res.redirect(`${config.frontend.url}/auth/login?error=oauth_failed`);
+  }
+};
+
+const oauthServices = { google: googleOAuthService, github: githubOAuthService };
+
+// "1" when confirmed; "canceled", "expired" or "0" for the rest
+const backToSettings = (res, result, action) =>
+  res.redirect(`${config.frontend.url}/settings?confirmed=${result}${action ? `&action=${action}` : ""}`);
+
+/**
+ * GET /auth/oauth/confirm?action=email|password|delete
+ * Sends an account without a password to its own provider, to confirm who is
+ * there before a change in the settings. It doesn't sign in. The browser opens it
+ * as a page, so it always answers with another page.
+ */
+const confirmOAuth = async (req, res) => {
+  if (!req.user) return res.redirect(`${config.frontend.url}/auth/login?error=session_expired`);
+  const { action } = req.query;
+  if (!ACTIONS.includes(action)) return backToSettings(res, "0");
+  const service = oauthServices[req.user.oauthProvider];
+  if (!service) return backToSettings(res, "0", action);
+  return res.redirect(service.getAuthorizationUrl(startConfirmation(res, req.user, action)));
+};
+
+// Coming back from there
+const confirmAccount = async (req, res, { action }, provider) => {
+  // It took too long, it was already used, or another tab started a newer one,
+  // whose cookie has to stay
+  const started = startedConfirmation(req);
+  if (!started) return backToSettings(res, "expired", action);
+
+  forgetStart(res);
+  try {
+    const { code, error } = req.query;
+    if (!code) return backToSettings(res, error === "access_denied" ? "canceled" : "0", action);
+
+    const { access_token } = await oauthServices[provider].exchangeCodeForToken(code);
+    const { id } = await oauthServices[provider].getUserInfo(access_token);
+    const confirmed = await finishConfirmation(res, started, provider, id);
+    return backToSettings(res, confirmed ? "1" : "0", action);
+  } catch (error) {
+    logger.error("Error confirming an account", {
+      type: "OAUTH",
+      userId: started.id,
+      error: error.message,
+    });
+    return backToSettings(res, "0", action);
   }
 };
 
@@ -1219,6 +1293,7 @@ module.exports = {
   googleCallback,
   githubAuth,
   githubCallback,
+  confirmOAuth,
   linkOAuthAccount,
   sendFeedback,
   forgotPassword,

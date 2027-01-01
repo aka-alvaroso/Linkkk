@@ -19,6 +19,9 @@ export interface User {
   role: "STANDARD" | "PRO";
   isEmailVerified: boolean;
   createdAt: string;
+  /** Only when the session is checked. Signing in with a password leaves it out */
+  hasPassword?: boolean;
+  oauthProvider?: string | null;
   subscription?: Subscription | null;
 }
 

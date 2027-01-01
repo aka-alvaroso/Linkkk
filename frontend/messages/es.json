@@ -240,6 +240,7 @@
       "pleaseRetry": "Por favor intenta el flujo OAuth nuevamente"
     },
     "Login": {
+      "sessionExpired": "Tu sesión ha caducado. Entra otra vez para seguir",
       "emailPlaceholder": "Email o nombre de usuario",
       "passwordPlaceholder": "Contraseña",
       "togglePasswordTitle": "Mostrar/ocultar contraseña",
@@ -779,10 +780,24 @@
     "tabDomains": "Dominios",
     "planFreeName": "Gratis",
     "currentPassword": "Contraseña actual",
-    "currentPasswordHint": "Si entraste con Google o GitHub y aún no tienes contraseña, déjalo en blanco.",
     "forgotPasswordLink": "¿La has olvidado?",
-    "toastCurrentPasswordRequired": "Escribe tu contraseña actual para cambiarla",
-    "toastCurrentPasswordInvalid": "La contraseña actual no es correcta"
+    "toastCurrentPasswordRequired": "Escribe tu contraseña actual",
+    "toastCurrentPasswordInvalid": "La contraseña actual no es correcta",
+    "toastConfirmationRequired": "Confirma primero que eres tú",
+    "toastTooManyAttempts": "Demasiados intentos. Espera 15 minutos y vuelve a probar",
+    "toastEmailTaken": "Ese correo ya lo usa otra cuenta",
+    "toastConfirmed": "Confirmado. Tienes 5 minutos para hacer el cambio",
+    "toastConfirmCanceled": "Has cancelado la confirmación. No se ha cambiado nada",
+    "toastConfirmExpired": "Esa confirmación ya no vale: ha pasado demasiado tiempo o has empezado otra. Vuelve a confirmar",
+    "toastSessionExpired": "Tu sesión ha caducado. Vuelve a entrar para hacer el cambio",
+    "toastEmailSame": "Ese ya es tu correo. Escribe el nuevo para cambiarlo",
+    "toastNotConfirmed": "No se ha podido confirmar. Usa la misma cuenta con la que entras en Linkkk",
+    "ownerReasonEmail": "Te la pedimos para cambiar el correo.",
+    "ownerReasonPassword": "Te la pedimos para cambiar la contraseña.",
+    "ownerReasonDelete": "Te la pedimos para eliminar la cuenta.",
+    "ownerConfirmReason": "Tu cuenta no tiene contraseña. Confirma con {provider} que eres tú antes de hacer el cambio.",
+    "ownerConfirm": "Confirmar con {provider}",
+    "ownerConfirmed": "Confirmado con {provider}. Ya puedes hacer el cambio."
   },
   "CustomDomains": {
     "title": "Dominio personalizado",

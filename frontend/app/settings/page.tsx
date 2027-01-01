@@ -25,9 +25,10 @@ import { csrfService } from "@/app/services/api/csrfService";
 import { subscriptionService } from "@/app/services/api/subscriptionService";
 import { userService } from "@/app/services/api/userService";
 import { useTranslations } from 'next-intl';
-import Link from 'next/link';
 import CancelSubscriptionModal from "@/app/components/Modal/CancelSubscriptionModal";
 import { HttpError } from "@/app/utils/errors";
+import { accountErrorKey, keepEmail, needsProvider, readConfirmation, takeEmail, CONFIRMATION_MS, type OwnerAction } from "@/app/utils/accountOwner";
+import OwnerCheck from "@/app/components/Settings/OwnerCheck";
 import LanguageSwitcher from "@/app/components/ui/LanguageSwitcher/LanguageSwitcher";
 import CustomDomains from "@/app/components/CustomDomains/CustomDomains";
 import { TbWorld } from "react-icons/tb";
@@ -75,6 +76,10 @@ export default function SettingsPage() {
 
   // Security form states
   const [currentPassword, setCurrentPassword] = useState("");
+  const [emailPassword, setEmailPassword] = useState("");
+  const [deletePassword, setDeletePassword] = useState("");
+  // What was confirmed with Google or GitHub, for accounts without a password
+  const [confirmed, setConfirmed] = useState<OwnerAction | null>(null);
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showNewPassword, setShowNewPassword] = useState(false);
@@ -115,6 +120,61 @@ export default function SettingsPage() {
     fetchSubscriptionStatus();
   }, [user?.role]);
 
+  // Coming back from confirming with Google or GitHub
+  useEffect(() => {
+    const result = readConfirmation(window.location.search);
+    if (!result) return;
+    window.history.replaceState(null, "", window.location.pathname);
+
+    // The session ended meanwhile: RouteGuard is already going to sign in
+    if (!user) {
+      toast.error(t('toastSessionExpired'));
+      return;
+    }
+    if (result.tab) setActiveTab(result.tab);
+    if (result.ok) {
+      setConfirmed(result.action);
+      toast.success(t(result.message));
+    } else {
+      toast.error(t(result.message));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on arrival
+  }, []);
+
+  // The email that was being written before leaving, however the person comes back
+  useEffect(() => {
+    const kept = user && takeEmail(sessionStorage, user.id);
+    if (kept) setEmail(kept);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on arrival
+  }, []);
+
+  useEffect(() => {
+    if (!confirmed) return;
+    const timer = setTimeout(() => setConfirmed(null), CONFIRMATION_MS);
+    return () => clearTimeout(timer);
+  }, [confirmed]);
+
+  const handleConfirm = (action: OwnerAction) => {
+    if (user && email.trim() && email.trim() !== user.email) keepEmail(sessionStorage, user.id, email.trim());
+    window.location.href = `${API_BASE_URL}/auth/oauth/confirm?action=${action}`;
+  };
+
+  // Email, password and deleting the account
+  const showAccountError = (error: unknown) => {
+    const key = accountErrorKey(error);
+    if (error instanceof HttpError && error.code === 'ACCOUNT_CONFIRMATION_REQUIRED') setConfirmed(null);
+    if (key) toast.error(t(key));
+    else if (error instanceof HttpError) toast.error(error.message);
+    else toast.error(t('toastError'));
+  };
+
+  /** What the server will ask for, before bothering it */
+  const canContinue = (action: OwnerAction, password: string) => {
+    if (needsProvider(user) ? confirmed === action : password) return true;
+    toast.error(t(needsProvider(user) ? 'toastConfirmationRequired' : 'toastCurrentPasswordRequired'));
+    return false;
+  };
+
   const handleUpdateUsername = async () => {
     if (!username.trim()) {
       toast.error(t('toastUsernameEmpty'));
@@ -147,10 +207,19 @@ export default function SettingsPage() {
       toast.error(t('toastEmailEmpty'));
       return;
     }
+    // Nothing to change: it neither says it did nor spends the confirmation
+    if (email.trim() === user?.email) {
+      toast.info(t('toastEmailSame'));
+      return;
+    }
+    if (!canContinue("email", emailPassword)) return;
 
     setLoading(true);
     try {
-      const updatedUser = await userService.updateUser({ email });
+      const updatedUser = await userService.updateUser({
+        email,
+        ...(emailPassword ? { currentPassword: emailPassword } : {}),
+      });
 
       // Update the user in the auth store
       setUser({
@@ -158,12 +227,10 @@ export default function SettingsPage() {
         ...updatedUser,
       });
       toast.success(t('toastEmailUpdated'));
+      setEmailPassword("");
+      setConfirmed(null);
     } catch (error) {
-      if (error instanceof HttpError) {
-        toast.error(error.message);
-      } else {
-        toast.error(t('toastError'));
-      }
+      showAccountError(error);
     } finally {
       setLoading(false);
     }
@@ -179,6 +246,7 @@ export default function SettingsPage() {
       toast.error(t('toastPasswordMismatch'));
       return;
     }
+    if (!canContinue("password", currentPassword)) return;
 
     setLoading(true);
     try {
@@ -191,17 +259,11 @@ export default function SettingsPage() {
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
-      // No need to update user state for password change
+      setConfirmed(null);
+      // From now on the account has one
+      setUser({ ...user!, hasPassword: true });
     } catch (error) {
-      if (error instanceof HttpError && error.code === 'CURRENT_PASSWORD_REQUIRED') {
-        toast.error(t('toastCurrentPasswordRequired'));
-      } else if (error instanceof HttpError && error.code === 'CURRENT_PASSWORD_INVALID') {
-        toast.error(t('toastCurrentPasswordInvalid'));
-      } else if (error instanceof HttpError) {
-        toast.error(error.message);
-      } else {
-        toast.error(t('toastError'));
-      }
+      showAccountError(error);
     } finally {
       setLoading(false);
     }
@@ -233,23 +295,19 @@ export default function SettingsPage() {
 
 
   const handleDeleteAccount = async () => {
+    if (!canContinue("delete", deletePassword)) return;
     if (!confirm(t('confirmDeleteAccount'))) {
       return;
     }
 
     setLoading(true);
     try {
-      await userService.deleteUserAccount();
+      await userService.deleteUserAccount(deletePassword || undefined);
         toast.success(t('toastAccountDeleted'));
         logout();
 
     } catch (error) {
-
-      if (error instanceof HttpError) {
-        toast.error(error.message);
-      } else {
-        toast.error(t('toastError'));
-      }
+      showAccountError(error);
     } finally {
       setLoading(false);
     }
@@ -415,6 +473,17 @@ export default function SettingsPage() {
                         <h3 className="text-xl font-bold">{t('email')}</h3>
                       </div>
                       <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={t('emailPlaceholder')} className="w-full p-3 bg-dark/5 rounded-xl border-2 border-dashed border-transparent focus:border-dark outline-none transition-colors" />
+                      <div className="mt-3">
+                        <OwnerCheck
+                          id="email-owner"
+                          user={user}
+                          reason={t('ownerReasonEmail')}
+                          password={emailPassword}
+                          onPasswordChange={setEmailPassword}
+                          confirmed={confirmed === "email"}
+                          onConfirm={() => handleConfirm("email")}
+                        />
+                      </div>
                       <Button variant="solid" size="sm" rounded="xl" onClick={handleUpdateEmail} disabled={loading} className="mt-3 bg-dark hover:bg-secondary hover:text-light border border-dark">{t('updateEmail')}</Button>
                     </div>,
 
@@ -499,22 +568,15 @@ export default function SettingsPage() {
 
                     <div className="space-y-3">
                       {/* Current Password */}
-                      <div>
-                        <input
-                          type="password"
-                          value={currentPassword}
-                          onChange={(e) => setCurrentPassword(e.target.value)}
-                          placeholder={t('currentPassword')}
-                          aria-label={t('currentPassword')}
-                          aria-describedby="current-password-hint"
-                          autoComplete="current-password"
-                          className="w-full p-3 bg-dark/5 rounded-xl border-2 border-dashed border-transparent focus:border-dark outline-none transition-colors"
-                        />
-                        <p id="current-password-hint" className="mt-1 text-sm text-dark/70">
-                          {t('currentPasswordHint')}{' '}
-                          <Link href="/auth/forgot-password" className="font-bold underline">{t('forgotPasswordLink')}</Link>
-                        </p>
-                      </div>
+                      <OwnerCheck
+                        id="password-owner"
+                        user={user}
+                        reason={t('ownerReasonPassword')}
+                        password={currentPassword}
+                        onPasswordChange={setCurrentPassword}
+                        confirmed={confirmed === "password"}
+                        onConfirm={() => handleConfirm("password")}
+                      />
 
                       {/* New Password */}
                       <div className="relative">
@@ -607,6 +669,15 @@ export default function SettingsPage() {
                       <p className="text-sm text-dark/70 mb-3">
                         {t('deleteAccountDescription')}
                       </p>
+                      <OwnerCheck
+                        id="delete-owner"
+                        user={user}
+                        reason={t('ownerReasonDelete')}
+                        password={deletePassword}
+                        onPasswordChange={setDeletePassword}
+                        confirmed={confirmed === "delete"}
+                        onConfirm={() => handleConfirm("delete")}
+                      />
                       <Button
                         variant="solid"
                         size="sm"

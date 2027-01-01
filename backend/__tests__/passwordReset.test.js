@@ -8,6 +8,7 @@
 jest.mock("../v2/services/emailService", () => ({
   sendRuleNotificationEmail: jest.fn(),
   sendPasswordResetEmail: jest.fn(),
+  sendPasswordChangedNotice: jest.fn(),
 }));
 
 require("./setup");
@@ -288,7 +289,7 @@ describe("PUT /user password change", () => {
       .expect(401);
   });
 
-  it("lets an OAuth account without a password set one", async () => {
+  it("asks an OAuth account without a password to confirm first", async () => {
     const stamp = `${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
     const { user, token } = await createTestUser(
       `test_oauth_${stamp}`,
@@ -300,7 +301,7 @@ describe("PUT /user password change", () => {
       .put("/user")
       .set("Cookie", `token=${token}`)
       .send({ password: "Brand-New-Pass1!" })
-      .expect(200);
+      .expect(403);
   });
 
   it("does not ask for the password to change other fields", async () => {

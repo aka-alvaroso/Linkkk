@@ -38,7 +38,7 @@ const ERRORS = {
   CURRENT_PASSWORD_REQUIRED: {
     code: "CURRENT_PASSWORD_REQUIRED",
     message: "Current password required",
-    userMessage: "Enter your current password to change it",
+    userMessage: "Enter your current password",
     statusCode: 400,
     retryable: false,
   },
@@ -47,6 +47,14 @@ const ERRORS = {
     message: "Current password is incorrect",
     userMessage: "The current password is incorrect",
     statusCode: 400,
+    retryable: false,
+  },
+  // 403: the session is fine, but this needs the Google or GitHub of the account
+  ACCOUNT_CONFIRMATION_REQUIRED: {
+    code: "ACCOUNT_CONFIRMATION_REQUIRED",
+    message: "Confirm with the provider of your account",
+    userMessage: "Confirm with Google or GitHub that it is you",
+    statusCode: 403,
     retryable: false,
   },
   INVALID_RESET_TOKEN: {
@@ -413,6 +421,7 @@ ERRORS.categories = {
     "USER_NOT_FOUND",
     "CURRENT_PASSWORD_REQUIRED",
     "CURRENT_PASSWORD_INVALID",
+    "ACCOUNT_CONFIRMATION_REQUIRED",
     "INVALID_RESET_TOKEN",
   ],
   USER: ["USER_EXISTS", "INVALID_DATA"],

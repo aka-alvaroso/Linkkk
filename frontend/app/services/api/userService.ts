@@ -8,7 +8,7 @@ interface UpdateUserDTO {
   email?: string;
   username?: string;
   password?: string;
-  /** Required by the server when changing the password of an account that has one */
+  /** Required by the server to change the email or the password of an account that has one */
   currentPassword?: string;
 }
 
@@ -100,7 +100,7 @@ class UserService {
   /**
    * Delete user account
    */
-  async deleteUserAccount(): Promise<void> {
+  async deleteUserAccount(currentPassword?: string): Promise<void> {
     await csrfService.ensureToken();
     const csrfToken = await csrfService.getToken();
     const headers = {
@@ -111,6 +111,7 @@ class UserService {
     const response = await fetch(`${this.baseUrl}`, {
       ...defaultFetchOptions,
       method: "DELETE",
+      body: JSON.stringify(currentPassword ? { currentPassword } : {}),
       headers,
     });
 

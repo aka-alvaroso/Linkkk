@@ -482,8 +482,127 @@ const sendPasswordResetEmail = async ({ toEmail, resetUrl, locale = "es" }) => {
   }
 };
 
+// ============================================================================
+// NOTICES OF THE ACCOUNT
+// ============================================================================
+
+const HELP_EMAIL = "help@linkkk.dev";
+
+/**
+ * Enough for the owner to recognise an address, not for anybody else to learn it.
+ */
+const maskEmail = (email) => {
+  const [name, domain = ""] = String(email).split("@");
+  const ending = domain.includes(".") ? domain.slice(domain.lastIndexOf(".")) : "";
+  return `${name.charAt(0)}***@${domain.charAt(0)}***${ending}`;
+};
+
+// In both languages: whoever makes the change doesn't choose the one the owner reads
+const sendAccountNotice = async ({ toEmail, subject, texts, url }) => {
+  const client = getClient();
+  if (!client) {
+    logger.warn("[EMAIL] Resend client not initialised — account notice not sent");
+    return false;
+  }
+
+  const font = "Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+  const paragraph = (text) => `<p style="margin:0 0 16px;font-size:16px;line-height:1.5;">${esc(text)}</p>`;
+  const link = url
+    ? `<p style="margin:0 0 16px;font-size:14px;word-break:break-all;"><a href="${esc(url)}" style="color:#1B1B1B;">${esc(url)}</a></p>`
+    : "";
+  const html = `<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(subject)}</title>
+</head>
+<body style="margin:0;padding:32px 16px;background:#F2F3F4;font-family:${font};color:#1B1B1B;">
+<div style="max-width:480px;margin:0 auto;">
+<p style="margin:0 0 20px;font-size:24px;font-weight:900;font-style:italic;">Linkkk.</p>
+<div style="background:#FFFFFF;border:2px solid #1B1B1B;border-radius:16px;padding:32px 28px 16px;">
+<div lang="es">${texts.es.map(paragraph).join("")}${link}</div>
+<hr style="border:0;border-top:1px solid #1B1B1B;margin:8px 0 24px;">
+<div lang="en">${texts.en.map(paragraph).join("")}${link}</div>
+</div>
+</div>
+</body>
+</html>`;
+  const text = [texts.es, texts.en]
+    .map((lines) => [...lines, ...(url ? [url] : [])].join("\n\n"))
+    .join("\n\n---\n\n");
+
+  try {
+    const { error } = await client.emails.send({
+      from: config.resend.fromEmail,
+      to: toEmail,
+      subject,
+      html,
+      text,
+    });
+    if (error) {
+      logger.warn("[EMAIL] Resend returned error for account notice", { error: error.message });
+      return false;
+    }
+    return true;
+  } catch (err) {
+    logger.warn("[EMAIL] Failed to send account notice", { error: err.message });
+    return false;
+  }
+};
+
+/**
+ * Tells the address that is leaving that the email of the account has changed.
+ * @returns {Promise<boolean>} true if handed to the provider
+ */
+const sendEmailChangedNotice = ({ toEmail, newEmail }) => {
+  const shown = maskEmail(newEmail);
+  return sendAccountNotice({
+    toEmail,
+    subject: "Ha cambiado el correo de tu cuenta de Linkkk / Your Linkkk email has changed",
+    texts: {
+      es: [
+        `El correo de tu cuenta de Linkkk ha cambiado a ${shown}. Hemos cerrado las demás sesiones.`,
+        "Si has sido tú, no tienes que hacer nada.",
+        `Si no has sido tú, escríbenos cuanto antes a ${HELP_EMAIL} desde esta dirección.`,
+      ],
+      en: [
+        `The email of your Linkkk account has changed to ${shown}. We have closed the other sessions.`,
+        "If it was you, there is nothing to do.",
+        `If it was not you, write to ${HELP_EMAIL} from this address as soon as you can.`,
+      ],
+    },
+  });
+};
+
+/**
+ * Tells the owner that the password has been set or changed.
+ * @returns {Promise<boolean>} true if handed to the provider
+ */
+const sendPasswordChangedNotice = ({ toEmail }) =>
+  sendAccountNotice({
+    toEmail,
+    subject: "Ha cambiado la contraseña de tu cuenta de Linkkk / Your Linkkk password has changed",
+    url: `${config.frontend.url}/auth/forgot-password`,
+    texts: {
+      es: [
+        "La contraseña de tu cuenta de Linkkk ha cambiado. Hemos cerrado las demás sesiones.",
+        "Si has sido tú, no tienes que hacer nada.",
+        `Si no has sido tú, escríbenos a ${HELP_EMAIL} y pon una contraseña nueva cuanto antes desde aquí:`,
+      ],
+      en: [
+        "The password of your Linkkk account has changed. We have closed the other sessions.",
+        "If it was you, there is nothing to do.",
+        `If it was not you, write to ${HELP_EMAIL} and choose a new password as soon as you can here:`,
+      ],
+    },
+  });
+
 module.exports = {
   sendRuleNotificationEmail,
+  sendEmailChangedNotice,
+  sendPasswordChangedNotice,
+  maskEmail,
   sendPasswordResetEmail,
   buildPasswordResetHtml,
 };
