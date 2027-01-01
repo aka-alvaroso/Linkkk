@@ -70,6 +70,12 @@ const config = {
 
   // Security
   security: {
+    // The names of our own sites, production and testing. Only on these does
+    // Cloudflare stand in front and report the address of the visitor.
+    ownHosts: [
+      "linkkk.dev", "www.linkkk.dev", "api.linkkk.dev",
+      "dev.linkkk.dev", "dev-api.linkkk.dev",
+    ],
     trustedProxies: [
       "loopback",
       "173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22",

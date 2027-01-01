@@ -20,8 +20,8 @@ const isLoopback = proxyaddr.compile("loopback");
 const isCloudflare = (ip) => isTrustedProxy(ip) && !isLoopback(ip);
 
 const isOwnHost = (req) => {
-  const host = String(req.headers?.host || "").split(":")[0].toLowerCase();
-  return host === "linkkk.dev" || host.endsWith(".linkkk.dev");
+  const host = String(req.headers?.host || "").toLowerCase().replace(/:\d+$/, "");
+  return config.security.ownHosts.includes(host);
 };
 
 /** The first `count` groups of an IPv6, written always the same way. */

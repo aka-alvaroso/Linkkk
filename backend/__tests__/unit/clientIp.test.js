@@ -22,7 +22,10 @@ const ipFor = async (headers) => (await request(app).get("/").set(headers)).body
 describe("getClientIp", () => {
   it.each([
     ["linkkk.dev"],
+    ["www.linkkk.dev"],
     ["api.linkkk.dev"],
+    ["dev.linkkk.dev"],
+    ["dev-api.linkkk.dev"],
     ["API.Linkkk.dev:443"],
   ])("is the visitor Cloudflare reports on %s", async (Host) => {
     for (const edge of [EDGE, EDGE_V6]) {
@@ -42,6 +45,10 @@ describe("getClientIp", () => {
     ["a direct visitor to our domain", { Host: "linkkk.dev", "X-Forwarded-For": VISITOR }, VISITOR],
     ["someone behind Cloudflare on a custom domain", { Host: "go.customer.com", "X-Forwarded-For": EDGE }, EDGE],
     ["a domain that only looks like ours", { Host: "evil-linkkk.dev", "X-Forwarded-For": EDGE }, EDGE],
+    ["a name under our domain that isn't ours", { Host: "other.linkkk.dev", "X-Forwarded-For": EDGE }, EDGE],
+    ["a name with something before it", { Host: "customer.com@api.linkkk.dev", "X-Forwarded-For": EDGE }, EDGE],
+    ["a name with a path before it", { Host: "customer.com/api.linkkk.dev", "X-Forwarded-For": EDGE }, EDGE],
+    ["a name with something after it", { Host: "api.linkkk.dev:443@customer.com", "X-Forwarded-For": EDGE }, EDGE],
     ["a domain that starts like ours", { Host: "linkkk.dev.customer.com", "X-Forwarded-For": EDGE }, EDGE],
     ["a local client", { Host: "localhost:4000" }, "127.0.0.1"],
     ["a local client that uses our domain", { Host: "linkkk.dev" }, "127.0.0.1"],
