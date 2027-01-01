@@ -119,6 +119,21 @@ describe('Working in the panel', () => {
       expect((await batch(link, token, ip, Array(4).fill(rule(3)))).status).toBe(201);
     });
 
+    it('has the limits of the plan even if they all arrive at once', async () => {
+      const { user, token } = await newAccount();
+      const link = await createTestLink(user.id, null, DESTINATION);
+      const ip = newIp();
+      const gate = { conditions: [], action: { type: 'password_gate', settings: { passwordHash: 'Right123!' } } };
+      const answers = await Promise.all(
+        Array.from({ length: 10 }, (_, i) =>
+          i % 2
+            ? batch(link, token, ip, [gate])
+            : call('post', `/link/${link.shortUrl}/rules`, { ip, token, body: gate }))
+      );
+      expect(tally(answers.map(({ status }) => status))).toEqual({ 201: 3, 403: 7 });
+      expect(await prisma.linkRule.count({ where: { linkId: link.id } })).toBe(3);
+    }, 30000);
+
     it('stops at a hundred batches an hour', async () => {
       const { user, token } = await newAccount();
       const link = await createTestLink(user.id, null, DESTINATION);

@@ -846,6 +846,7 @@
     "title": "Access Blocked",
     "restrictedMessage": "Access to {link} has been restricted.",
     "reason": "Reason:",
+    "unchecked": "We can't check right now whether the destination is safe. Try again later.",
     "goToHome": "Go to home",
     "errorContactOwner": "If you believe this is an error, please contact the link owner.",
     "poweredBy": "Powered by"

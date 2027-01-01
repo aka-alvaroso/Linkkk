@@ -72,6 +72,45 @@ const toStoredSettings = async (action, storedHashes = []) => {
   return { ...settings, passwordHash: await hashPassword(settings.passwordHash) };
 };
 
+// Helper: create rules, all or none. Returns null if they go over the limit of
+// the plan. Counting and creating go together with the link locked, or several
+// requests at once would all see room for theirs.
+const createRules = async (linkId, rules, limit) => {
+  const fits = async (db) =>
+    limit === null || (await db.linkRule.count({ where: { linkId } })) + rules.length <= limit;
+  // Hashing passwords is slow: not for nothing, and not with the link locked
+  if (!(await fits(prisma))) return null;
+
+  const rows = [];
+  for (const { name, priority, enabled, match, conditions, action, elseAction } of rules) {
+    rows.push({
+      linkId,
+      name: name || null,
+      priority: priority ?? 0,
+      enabled: enabled ?? true,
+      match: match ?? "AND",
+      actionType: action.type,
+      actionSettings: (await toStoredSettings(action)) || {},
+      elseActionType: elseAction?.type,
+      elseActionSettings: await toStoredSettings(elseAction),
+      conditions: {
+        create: (conditions || []).map(({ field, operator, value }) => ({ field, operator, value })),
+      },
+    });
+  }
+
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Link" WHERE id = ${linkId} FOR NO KEY UPDATE`;
+    if (!(await fits(tx))) return null;
+
+    const created = [];
+    for (const data of rows) {
+      created.push(await tx.linkRule.create({ data, include: { conditions: true } }));
+    }
+    return created;
+  });
+};
+
 // ============================================
 // CRUD OPERATIONS
 // ============================================
@@ -98,7 +137,7 @@ const createLinkRule = async (req, res) => {
     return errorResponse(res, ERRORS.INVALID_DATA, issues);
   }
 
-  const { name, priority, enabled, match, conditions, action, elseAction } = validate.data;
+  const { conditions, action } = validate.data;
 
   const passwordIssues = findPasswordIssues(validate.data);
   if (passwordIssues.length > 0) {
@@ -108,67 +147,21 @@ const createLinkRule = async (req, res) => {
   // Check limits based on user type
   const limits = getLimitsForUser(user, guest);
 
-  // Check rule count limit (skip if limit is null/unlimited)
-  if (limits.rulesPerLink !== null) {
-    const existingRulesCount = await prisma.linkRule.count({
-      where: { linkId: link.id }
-    });
-
-    if (existingRulesCount >= limits.rulesPerLink) {
-      return errorResponse(res, ERRORS.RULE_LIMIT_EXCEEDED);
-    }
-  }
-
   // Check conditions count limit (skip if limit is null/unlimited)
   if (limits.conditionsPerRule !== null && conditions && conditions.length > limits.conditionsPerRule) {
     return errorResponse(res, ERRORS.CONDITION_LIMIT_EXCEEDED);
   }
 
   try {
-    const actionSettings = (await toStoredSettings(action)) || {};
-    const elseActionSettings = await toStoredSettings(elseAction);
-
-    // Create rule with conditions
-    const rule = await prisma.linkRule.create({
-      data: {
-        linkId: link.id,
-        name: name || null,
-        priority: priority ?? 0,
-        enabled: enabled ?? true,
-        match: match ?? "AND",
-        actionType: action.type,
-        actionSettings,
-        elseActionType: elseAction?.type,
-        elseActionSettings,
-      },
-    });
-
-    // Create conditions separately
-    if (conditions && conditions.length > 0) {
-      await prisma.ruleCondition.createMany({
-        data: conditions.map((cond) => ({
-          ruleId: rule.id,
-          field: cond.field,
-          operator: cond.operator,
-          value: cond.value,
-        })),
-      });
-    }
-
-    // Fetch complete rule with conditions
-    const completeRule = await prisma.linkRule.findUnique({
-      where: { id: rule.id },
-      include: {
-        conditions: true,
-      },
-    });
+    const created = await createRules(link.id, [validate.data], limits.rulesPerLink);
+    if (!created) return errorResponse(res, ERRORS.RULE_LIMIT_EXCEEDED);
 
     // Notify Telegram (non-blocking)
     telegramService
       .notifyRuleCreated(user, shortUrl, action.type, conditions?.length ?? 0)
       .catch(() => {});
 
-    return successResponse(res, completeRule, 201);
+    return successResponse(res, created[0], 201);
   } catch (error) {
     console.error("Create rule error:", error);
     return errorResponse(res, ERRORS.INTERNAL_ERROR);
@@ -444,55 +437,8 @@ const createMultipleLinkRules = async (req, res) => {
   }
 
   try {
-    if (limits.rulesPerLink !== null) {
-      const existing = await prisma.linkRule.count({ where: { linkId: link.id } });
-      if (existing + rules.length > limits.rulesPerLink) {
-        return errorResponse(res, ERRORS.RULE_LIMIT_EXCEEDED);
-      }
-    }
-
-    const createdRules = [];
-
-    // Create each rule in a transaction
-    for (const ruleData of rules) {
-      const actionSettings = (await toStoredSettings(ruleData.action)) || {};
-      const elseActionSettings = await toStoredSettings(ruleData.elseAction);
-
-      const rule = await prisma.linkRule.create({
-        data: {
-          linkId: link.id,
-          priority: ruleData.priority ?? 0,
-          enabled: ruleData.enabled ?? true,
-          match: ruleData.match ?? "AND",
-          actionType: ruleData.action.type,
-          actionSettings,
-          elseActionType: ruleData.elseAction?.type,
-          elseActionSettings,
-        },
-      });
-
-      // Create conditions
-      if (ruleData.conditions && ruleData.conditions.length > 0) {
-        await prisma.ruleCondition.createMany({
-          data: ruleData.conditions.map((cond) => ({
-            ruleId: rule.id,
-            field: cond.field,
-            operator: cond.operator,
-            value: cond.value,
-          })),
-        });
-      }
-
-      // Fetch complete rule
-      const completeRule = await prisma.linkRule.findUnique({
-        where: { id: rule.id },
-        include: {
-          conditions: true,
-        },
-      });
-
-      createdRules.push(completeRule);
-    }
+    const createdRules = await createRules(link.id, rules, limits.rulesPerLink);
+    if (!createdRules) return errorResponse(res, ERRORS.RULE_LIMIT_EXCEEDED);
 
     return successResponse(res, createdRules, 201);
   } catch (error) {

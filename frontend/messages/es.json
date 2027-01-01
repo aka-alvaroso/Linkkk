@@ -847,6 +847,7 @@
     "title": "Acceso bloqueado",
     "restrictedMessage": "El acceso a {link} ha sido restringido.",
     "reason": "Razón:",
+    "unchecked": "Ahora mismo no se puede comprobar si el destino es seguro. Vuelve a intentarlo más tarde.",
     "goToHome": "Ir al inicio",
     "errorContactOwner": "Si crees que esto es un error, contacta con el dueño del enlace.",
     "poweredBy": "Desarrollado por"

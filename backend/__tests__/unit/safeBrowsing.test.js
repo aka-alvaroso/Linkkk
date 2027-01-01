@@ -120,6 +120,67 @@ describe("the daily quota", () => {
   afterAll(() => delete process.env.GOOGLE_SAFE_BROWSING_KEY);
 
   const check = (url, account) => safeBrowsing.checkUrl(url, { account });
+  const visit = (url, account = "user:1") => safeBrowsing.checkUrl(url, { account, visit: true });
+  const google = {
+    fails: () => global.fetch.mockResolvedValue({ ok: false, status: 503, json: async () => ({}) }),
+    flags: () => global.fetch.mockResolvedValue(okResponse({ matches: [{ threatType: "MALWARE" }] })),
+    clears: () => global.fetch.mockResolvedValue(okResponse({})),
+  };
+  const HOUR = 60 * MINUTE;
+
+  it("does not use up anything while Google fails", async () => {
+    google.fails();
+    for (let i = 0; i < 700; i++) {
+      expect((await visit(`https://example.com/${i}`)).skipped).toBe("api_error");
+      await check(`https://example.com/${i}`, "user:1");
+    }
+    google.clears();
+    for (let i = 0; i < 500; i++) expect((await visit(`https://example.com/${i}`)).skipped).toBeUndefined();
+  });
+
+  it("has one share for visits and another for saving", async () => {
+    for (let i = 0; i < 500; i++) await visit(`https://example.com/${i}`);
+    expect(await visit("https://example.com/new")).toMatchObject({ skipped: "account_quota" });
+    for (let i = 0; i < 500; i++) {
+      expect((await check(`https://example.org/${i}`, "user:1")).skipped).toBeUndefined();
+    }
+    expect(await check("https://example.com/new", "user:1")).toMatchObject({ skipped: "account_quota" });
+  });
+
+  it("asks Google once for everyone who arrives at the same time", async () => {
+    await Promise.all(Array.from({ length: 600 }, () => visit("https://example.com/")));
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect((await visit("https://example.com/new")).skipped).toBeUndefined();
+  });
+
+  it("keeps something flagged until Google says that it is clean", async () => {
+    google.flags();
+    await check("https://bad.example/", "user:1");
+    google.fails();
+    for (const hours of [7, 24, 72]) {
+      now += hours * HOUR;
+      expect(await visit("https://bad.example/")).toMatchObject({ flagged: true, threats: ["MALWARE"] });
+      expect(await check("https://bad.example/", "user:1")).toMatchObject({ flagged: true });
+    }
+    google.clears();
+    expect(await visit("https://bad.example/")).toMatchObject({ flagged: false });
+  });
+
+  it("does not trust for more than a day that something was clean", async () => {
+    await visit("https://example.com/", "user:2");
+    now += 12 * HOUR;
+    for (let i = 0; i < 500; i++) await visit(`https://example.org/${i}`);
+    for (let i = 0; i < 500; i++) {
+      if (i % 50 === 0) now += 31 * MINUTE;
+      await visit(`https://example.org/${i % 50}`);
+    }
+
+    // user:1 has nothing left to ask with
+    now += 6 * HOUR;
+    expect(await visit("https://example.com/")).toMatchObject({ flagged: false, cached: true });
+    now += 2 * HOUR;
+    expect(await visit("https://example.com/")).toMatchObject({ skipped: "account_quota" });
+  });
 
   it("lets an account ask about 500 new addresses a day, and says so after that", async () => {
     for (let i = 0; i < 500; i++) await check(`https://example.com/${i}`, "user:1");
@@ -134,19 +195,19 @@ describe("the daily quota", () => {
 
   it("keeps the last answer when an account has used up its repeated checks", async () => {
     global.fetch.mockResolvedValueOnce(okResponse({ matches: [{ threatType: "MALWARE" }] }));
-    await check("https://bad.example/", "user:1");
-    for (let i = 0; i < 20; i++) await check(`https://example.com/${i}`, "user:1");
+    await visit("https://bad.example/");
+    for (let i = 0; i < 20; i++) await visit(`https://example.com/${i}`);
     // Twenty busy addresses, checked again every half hour
     for (let round = 0; round < 40; round++) {
       now += 31 * MINUTE;
-      for (let i = 0; i < 20; i++) await check(`https://example.com/${i}`, "user:1");
+      for (let i = 0; i < 20; i++) await visit(`https://example.com/${i}`);
     }
 
     expect(global.fetch).toHaveBeenCalledTimes(21 + 500);
-    expect(await check("https://example.com/0", "user:1")).toMatchObject({ flagged: false, cached: true });
-    expect(await check("https://bad.example/", "user:1")).toMatchObject({ flagged: true });
+    expect(await visit("https://example.com/0")).toMatchObject({ flagged: false, cached: true });
+    expect(await visit("https://bad.example/")).toMatchObject({ flagged: true });
     // New ones have their own count
-    expect((await check("https://example.com/new", "user:1")).skipped).toBeUndefined();
+    expect((await visit("https://example.com/new")).skipped).toBeUndefined();
   });
 
   it("warns once a day before the quota of the whole site runs out", async () => {
