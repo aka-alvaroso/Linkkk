@@ -5,20 +5,21 @@
 jest.mock('../v2/config/environment', () => require('./productionLimits').config());
 
 const bcryptjs = require('bcryptjs');
-const request = require('supertest');
-const { app, createTestLink, prisma } = require('./helpers');
+const { createTestLink, prisma } = require('./helpers');
 const { throughCloudflare } = require('./throughCloudflare');
-const { repeat, tally, ORIGIN, newIp, newAccount, call } = require('./productionLimits');
+const { repeat, tally, ORIGIN, newIp, newAccount, send, call, close } = require('./productionLimits');
 
 jest.setTimeout(90000);
+afterAll(close);
 
 const DESTINATION = 'https://example.com/event';
 const BROWSER_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Safari/604.1';
 
 const visit = (link, ip, host = 'linkkk.dev') =>
-  request(app)
-    .get(host === 'linkkk.dev' ? `/r/${link.shortUrl}?src=qr` : `/${link.shortUrl}?src=qr`)
-    .set({ ...throughCloudflare(ip, { host }), 'User-Agent': BROWSER_UA });
+  send('GET', host === 'linkkk.dev' ? `/r/${link.shortUrl}?src=qr` : `/${link.shortUrl}?src=qr`, {
+    ...throughCloudflare(ip, { host }),
+    'User-Agent': BROWSER_UA,
+  });
 
 describe('Visits to links', () => {
   const landed = (response) => {

@@ -7,9 +7,10 @@ jest.mock('../v2/config/environment', () => require('./productionLimits').config
 
 const jwt = require('jsonwebtoken');
 const { createTestLink, prisma } = require('./helpers');
-const { repeat, tally, ORIGIN, newIp, newAccount, call } = require('./productionLimits');
+const { repeat, tally, ORIGIN, newIp, newAccount, call, close } = require('./productionLimits');
 
 jest.setTimeout(90000);
+afterAll(close);
 
 const DESTINATION = 'https://example.com/event';
 

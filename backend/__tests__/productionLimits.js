@@ -5,6 +5,9 @@
  *   jest.mock('../v2/config/environment', () => require('./productionLimits').config());
  */
 
+const http = require('http');
+const { throughCloudflare } = require('./throughCloudflare');
+
 const config = () => {
   const real = jest.requireActual('../v2/config/environment');
   return { ...real, env: { ...real.env, isDevelopment: false } };
@@ -39,13 +42,62 @@ const newAccount = () => {
   return require('./helpers').createTestUser(name, `${name}@test.com`);
 };
 
-/** A request of the site, the way it arrives in production. */
-const call = (method, path, { ip, token, body, ...headers }) => {
-  const { throughCloudflare } = require('./throughCloudflare');
-  const sent = require('supertest')(require('./helpers').app)[method](path)
-    .set({ ...throughCloudflare(ip), Origin: ORIGIN, ...headers });
-  if (token) sent.set('Cookie', [`token=${token}`]);
-  return body ? sent.send(body) : sent;
+// One server and a few connections for the thousands of requests of these tests:
+// with a new one for each, the computer runs out of ports.
+const agent = new http.Agent({ keepAlive: true, maxSockets: 10 });
+let listening;
+const listen = () =>
+  (listening ??= new Promise((resolve) => {
+    const server = http.createServer(require('./helpers').app).listen(0, '127.0.0.1', () => resolve(server));
+  }));
+const close = async () => {
+  agent.destroy();
+  if (listening) (await listening).close();
 };
 
-module.exports = { config, repeat, tally, ORIGIN, newIp, newAccount, call };
+const send = async (method, path, headers, body) => {
+  const { port } = (await listen()).address();
+  const text = body && JSON.stringify(body);
+  return new Promise((resolve, reject) => {
+    const sent = http.request(
+      {
+        agent,
+        host: '127.0.0.1',
+        port,
+        method,
+        path,
+        headers: {
+          ...headers,
+          ...(text && { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(text) }),
+        },
+      },
+      (response) => {
+        const parts = [];
+        response.on('data', (part) => parts.push(part));
+        response.on('error', reject);
+        response.on('end', () => {
+          const answer = Buffer.concat(parts).toString();
+          const isJson = /json/.test(response.headers['content-type']);
+          resolve({
+            status: response.statusCode,
+            headers: response.headers,
+            body: isJson ? JSON.parse(answer) : answer,
+          });
+        });
+      }
+    );
+    sent.on('error', reject);
+    sent.end(text);
+  });
+};
+
+/** A request of the site, the way it arrives in production. */
+const call = (method, path, { ip, token, body, ...headers }) =>
+  send(
+    method.toUpperCase(),
+    path,
+    { ...throughCloudflare(ip), Origin: ORIGIN, ...(token && { Cookie: `token=${token}` }), ...headers },
+    body
+  );
+
+module.exports = { config, repeat, tally, ORIGIN, newIp, newAccount, send, call, close };
