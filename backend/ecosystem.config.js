@@ -9,7 +9,7 @@ module.exports = {
 
       autorestart: true,
       watch: false,
-      max_memory_restart: "500M",
+      max_memory_restart: "800M",
 
       env: {
         NODE_ENV: "production",
