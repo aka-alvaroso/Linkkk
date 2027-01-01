@@ -65,8 +65,6 @@ const syncExpiredSubscriptions = async () => {
     let downgradedCount = 0;
     let errorCount = 0;
 
-    const stripe = stripeService.initializeStripe();
-
     for (const subscription of expiredSubscriptions) {
       try {
         logger.info("[SYNC] Checking subscription with Stripe", {
@@ -77,7 +75,7 @@ const syncExpiredSubscriptions = async () => {
         });
 
         // Fetch current state from Stripe
-        const stripeSubscription = await stripe.subscriptions.retrieve(
+        const stripeSubscription = await stripeService.retrieveSubscription(
           subscription.stripeSubscriptionId
         );
 

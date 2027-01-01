@@ -129,7 +129,8 @@ const getId = (value) => (typeof value === 'string' ? value : value?.id) || null
 const getInvoiceSubscriptionId = (invoice) =>
   getId(invoice.parent?.subscription_details?.subscription) || getId(invoice.subscription);
 
-// Someone is waiting for the answer, so do not use the 80 seconds of the library
+// Someone is waiting for the answer, or the rest of the periodic check, so do not
+// use the 80 seconds of the library
 const REQUEST_OPTIONS = { timeout: 10000, maxNetworkRetries: 1 };
 
 const hasEnded = (subscription) =>

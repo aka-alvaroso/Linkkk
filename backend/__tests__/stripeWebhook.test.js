@@ -413,6 +413,33 @@ describe('Subscription that has ended in Stripe', () => {
     expect(role).toBe('PRO');
     expect(subscription.status).toBe('ACTIVE');
   });
+
+  describe.each(['ACTIVE', 'CANCELED'])('the periodic check of one saved as %s', (stored) => {
+    beforeEach(async () => {
+      await subscribe(stored);
+      await prisma.subscription.update({
+        where: { userId: user.id },
+        data: { currentPeriodEnd: date(now() - DAY) },
+      });
+    });
+
+    it.each([
+      ['does not know it', { type: 'StripeInvalidRequestError', code: 'resource_missing', statusCode: 404 }],
+      ['fails', { type: 'StripeAPIError', statusCode: 500 }],
+      ['does not answer', { type: 'StripeConnectionError' }],
+    ])('leaves everything as it was if Stripe %s', async (_name, error) => {
+      const before = await saved();
+      retrieve.mockRejectedValue(Object.assign(new Error('from Stripe'), error));
+      expect(await syncExpiredSubscriptions()).toMatchObject({ checked: 1, downgraded: 0, errors: 1 });
+      expect(await saved()).toEqual(before);
+      expect(before.role).toBe('PRO');
+    });
+
+    it('asks Stripe with a time limit', async () => {
+      await syncExpiredSubscriptions();
+      expect(retrieve).toHaveBeenCalledWith(ids.subscription, {}, { timeout: 10000, maxNetworkRetries: 1 });
+    });
+  });
 });
 
 describe('Something that changes while Stripe is being asked', () => {
