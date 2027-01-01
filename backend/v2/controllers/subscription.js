@@ -304,7 +304,13 @@ const cancelSubscription = async (req, res) => {
   }
 };
 
-const executeDowngrade = async (userId) => {
+/**
+ * @param {number} userId
+ * @param {string} [endedSubscriptionId] - Only if this is still the saved one:
+ *   the person may have bought another meanwhile
+ * @returns {Promise<boolean>} false if it was not, and nothing was changed
+ */
+const executeDowngrade = async (userId, endedSubscriptionId) => {
   console.log(`⬇️  Starting downgrade for user ${userId}`);
 
   const STANDARD_LIMITS = planLimits.user;
@@ -323,7 +329,14 @@ const executeDowngrade = async (userId) => {
   // whatever exceeds the limits instead of deleting it.
   const stats = { accessesDeleted: 0, blockedAccessesDeleted: 0 };
 
-  await prisma.$transaction(async (tx) => {
+  const isDone = await prisma.$transaction(async (tx) => {
+    // Waits for a purchase being saved, which starts by the user too
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
+    if (endedSubscriptionId) {
+      const current = await tx.subscription.findUnique({ where: { userId } });
+      if (current?.stripeSubscriptionId !== endedSubscriptionId) return false;
+    }
+
     // Access history is the one thing trimmed: the free plan only keeps 30 days.
     const accessExpirationDate = new Date(
       Date.now() - ACCESS_RETENTION_DAYS * 24 * 60 * 60 * 1000
@@ -353,7 +366,9 @@ const executeDowngrade = async (userId) => {
         updatedAt: new Date(),
       },
     });
+    return true;
   });
+  if (!isDone) return false;
 
   await auditLog.logSubscriptionDowngraded(userId, {
     reason: "subscription_canceled",
@@ -362,6 +377,7 @@ const executeDowngrade = async (userId) => {
   });
 
   console.log(`✅ User ${userId} successfully downgraded to STANDARD`);
+  return true;
 };
 
 const createCheckoutSession = async (req, res) => {
@@ -578,12 +594,32 @@ const handleWebhook = async (req, res) => {
   }
 };
 
+const MAX_ATTEMPTS = 3;
+
+/**
+ * Note that an event failed. After the last attempt our own retries give up and
+ * we are told, once: Stripe can still resend it, and those do not warn again.
+ * @param {Object} taken - StripeEvent as it was when that attempt began
+ * @param {string} error
+ */
+const markEventFailed = async (taken, error) => {
+  const gaveUp = taken.attempts >= MAX_ATTEMPTS;
+  const { count } = await prisma.stripeEvent.updateMany({
+    // Unless somebody else has dealt with it meanwhile
+    where: { id: taken.id, status: taken.status, attempts: taken.attempts },
+    data: { status: gaveUp ? "DEAD_LETTER" : "FAILED", error },
+  });
+  if (count && taken.attempts === MAX_ATTEMPTS) {
+    telegramService.notifyDeadLetter(taken.type, taken.stripeEventId, error).catch(() => {});
+  }
+};
+
 /**
  * Process a saved event, unless it is already done or somebody else is on it.
  * Used by the webhook and by the retry job, which can coincide.
  * @param {Object} event - Stripe event object, already in the StripeEvent table
  * @returns {Promise<'done'|'already_done'|'in_progress'>} Throws if it fails,
- *   leaving the event as FAILED so that it can be tried again
+ *   leaving the event ready to be tried again
  */
 const processSavedEvent = async (event) => {
   const where = { stripeEventId: event.id };
@@ -594,10 +630,8 @@ const processSavedEvent = async (event) => {
     data: { status: "PROCESSING", attempts: { increment: 1 }, lastAttemptAt: new Date() },
   });
 
-  if (!isOurs) {
-    const { status } = await prisma.stripeEvent.findUnique({ where });
-    return status === "PROCESSED" ? "already_done" : "in_progress";
-  }
+  const saved = await prisma.stripeEvent.findUnique({ where });
+  if (!isOurs) return saved.status === "PROCESSED" ? "already_done" : "in_progress";
 
   try {
     const nothingChanged = await processWebhookEvent(event);
@@ -621,10 +655,7 @@ const processSavedEvent = async (event) => {
     });
     return "done";
   } catch (error) {
-    await prisma.stripeEvent.update({
-      where,
-      data: { status: "FAILED", error: error.message },
-    });
+    await markEventFailed(saved, error.message);
     throw error;
   }
 };
@@ -641,9 +672,6 @@ const SAVED_STATUS = {
   canceled: "CANCELED",
   trialing: "TRIALING",
 };
-
-const retrieveSubscription = (subscriptionId) =>
-  stripeService.initializeStripe().subscriptions.retrieve(subscriptionId);
 
 // Always by its own id: without one there is nothing to look for
 const findSavedSubscription = (subscriptionId) =>
@@ -666,6 +694,49 @@ const stateFromStripe = (subscription, saved) => ({
   updatedAt: new Date(),
 });
 
+/**
+ * Save what Stripe says now about a subscription. If it has ended, the plan goes
+ * with it: the notice of the end may never arrive.
+ *
+ * Something else can be saved while Stripe answers, and that would be newer. In
+ * that case it is asked again.
+ * @param {string|null} subscriptionId
+ * @param {Function} [alsoSave] - (db, saved, state): saved together with it
+ * @returns {Promise<Object|null>} null if it is not one of ours, or else `saved`
+ *   (as it was before), `state` (as it is now) and `ended`
+ */
+const syncWithStripe = async (subscriptionId, alsoSave = async () => {}) => {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const saved = await findSavedSubscription(subscriptionId);
+    if (!saved) return null;
+
+    const subscription = await stripeService.retrieveSubscription(subscriptionId);
+    const state = stateFromStripe(subscription, saved);
+
+    if (stripeService.hasEnded(subscription)) {
+      if (!(await endPlan(saved))) continue;
+      await alsoSave(prisma, saved, state);
+      return { saved, state, ended: true };
+    }
+
+    const isSaved = await prisma.$transaction(async (tx) => {
+      const { count } = await tx.subscription.updateMany({
+        where: { id: saved.id, stripeSubscriptionId: subscriptionId, updatedAt: saved.updatedAt },
+        data: state,
+      });
+      if (count) await alsoSave(tx, saved, state);
+      return count > 0;
+    });
+    if (isSaved) return { saved, state, ended: false };
+  }
+  throw new Error(`Subscription ${subscriptionId} keeps changing`);
+};
+
+// Several notices can tell the same end: only the first one has work to do
+const endPlan = async ({ userId, user, status, stripeSubscriptionId }) =>
+  (user.role === "STANDARD" && status === "CANCELED") ||
+  executeDowngrade(userId, stripeSubscriptionId);
+
 const handleCheckoutSessionCompleted = async (session) => {
   const userId = /^\d+$/.test(session.metadata?.userId) ? Number(session.metadata.userId) : null;
   const customerId = stripeService.getId(session.customer);
@@ -673,10 +744,17 @@ const handleCheckoutSessionCompleted = async (session) => {
 
   if (!subscriptionId) return notFoundReason(null);
   const buyer = userId && (await prisma.user.findUnique({ where: { id: userId } }));
-  if (!buyer) return `purchase ${session.id} does not say a user that exists`;
+  if (!buyer) {
+    const reason = `purchase ${session.id} does not say a user that exists`;
+    // Somebody paid and gets nothing. Only its id: the rest is in Stripe
+    sentryService.captureException(new Error(`Nobody was given PRO: ${reason}`), {
+      tags: { type: "webhook_processing", eventType: "checkout.session.completed" },
+    });
+    return reason;
+  }
 
   // Get subscription details from Stripe to get price ID and period end
-  const subscription = await retrieveSubscription(subscriptionId);
+  const subscription = await stripeService.retrieveSubscription(subscriptionId);
   if (stripeService.hasEnded(subscription)) {
     return `subscription ${subscriptionId} has already ended`;
   }
@@ -756,21 +834,14 @@ const handleCheckoutSessionCompleted = async (session) => {
 };
 
 const handleSubscriptionUpdated = async ({ id: subscriptionId }) => {
-  const existingSubscription = await findSavedSubscription(subscriptionId);
-  // Normal when it arrives before checkout.session.completed
-  if (!existingSubscription) return notFoundReason(subscriptionId);
-
   try {
-    const state = stateFromStripe(
-      await retrieveSubscription(subscriptionId),
-      existingSubscription
-    );
-    const { status, currentPeriodEnd, cancelAtPeriodEnd } = state;
+    const synced = await syncWithStripe(subscriptionId);
+    // Normal when it arrives before checkout.session.completed
+    if (!synced) return notFoundReason(subscriptionId);
+    if (synced.ended) return;
 
-    await prisma.subscription.update({
-      where: { id: existingSubscription.id },
-      data: state,
-    });
+    const { saved: existingSubscription, state } = synced;
+    const { status, currentPeriodEnd, cancelAtPeriodEnd } = state;
 
     console.log(
       `✅ Subscription ${subscriptionId} updated to status: ${status}, cancelAtPeriodEnd: ${cancelAtPeriodEnd}`
@@ -815,21 +886,14 @@ const handleSubscriptionDeleted = async ({ id: subscriptionId }) => {
   const existingSubscription = await findSavedSubscription(subscriptionId);
   if (!existingSubscription) return notFoundReason(subscriptionId);
 
-  // Execute downgrade logic
-  await executeDowngrade(existingSubscription.userId);
-
-  console.log(`✅ User ${existingSubscription.userId} downgraded to STANDARD`);
+  if (!(await endPlan(existingSubscription))) return notFoundReason(subscriptionId);
 };
 
 const handlePaymentFailed = async (invoice) => {
   const subscriptionId = stripeService.getInvoiceSubscriptionId(invoice);
-  const existingSubscription = await findSavedSubscription(subscriptionId);
-  if (!existingSubscription) return notFoundReason(subscriptionId);
-
-  await prisma.subscription.update({
-    where: { id: existingSubscription.id },
-    data: stateFromStripe(await retrieveSubscription(subscriptionId), existingSubscription),
-  });
+  const synced = await syncWithStripe(subscriptionId);
+  if (!synced) return notFoundReason(subscriptionId);
+  const { saved: existingSubscription } = synced;
 
   // Log payment failure
   await auditLog.logPaymentFailed(existingSubscription.userId, {
@@ -855,33 +919,21 @@ const handlePaymentFailed = async (invoice) => {
 
 const handlePaymentSucceeded = async (invoice) => {
   const subscriptionId = stripeService.getInvoiceSubscriptionId(invoice);
-  const existingSubscription = await findSavedSubscription(subscriptionId);
-  if (!existingSubscription) return notFoundReason(subscriptionId);
-
-  const { userId, user } = existingSubscription;
-  const state = stateFromStripe(
-    await retrieveSubscription(subscriptionId),
-    existingSubscription
-  );
-
-  // customer.subscription.updated may have set it back to ACTIVE already, so the
-  // failure of this same invoice is looked up too
-  const isRecovered =
-    (existingSubscription.status === "PAST_DUE" && state.status === "ACTIVE") ||
-    !!(await prisma.auditLog.findFirst({
-      where: {
-        userId,
-        eventType: "PAYMENT_FAILED",
-        eventData: { path: ["stripeInvoiceId"], equals: invoice.id },
-      },
-    }));
+  let isRecovered = false;
 
   // Together, so that a retry does not find it ACTIVE but without its history
-  await prisma.$transaction(async (tx) => {
-    await tx.subscription.update({
-      where: { id: existingSubscription.id },
-      data: state,
-    });
+  const synced = await syncWithStripe(subscriptionId, async (db, { userId, status }, state) => {
+    // customer.subscription.updated may have set it back to ACTIVE already, so the
+    // failure of this same invoice is looked up too
+    isRecovered =
+      (status === "PAST_DUE" && state.status === "ACTIVE") ||
+      !!(await db.auditLog.findFirst({
+        where: {
+          userId,
+          eventType: "PAYMENT_FAILED",
+          eventData: { path: ["stripeInvoiceId"], equals: invoice.id },
+        },
+      }));
 
     if (isRecovered) {
       await auditLog.logPaymentSucceeded(
@@ -893,10 +945,12 @@ const handlePaymentSucceeded = async (invoice) => {
           webhookEventId: invoice.id,
           previousStatus: "PAST_DUE",
         },
-        tx
+        db
       );
     }
   });
+  if (!synced) return notFoundReason(subscriptionId);
+  const { saved: { user }, state } = synced;
 
   console.log(`✅ Payment succeeded for subscription ${subscriptionId}`);
 
@@ -947,6 +1001,8 @@ module.exports = {
   createPortalSession,
   handleWebhook,
   processSavedEvent, // For cron job retry
+  markEventFailed,
+  MAX_ATTEMPTS,
   executeDowngrade, // For cron job sync
   // DEV ONLY - Remove before production
   simulateUpgrade,

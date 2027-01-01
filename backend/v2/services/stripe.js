@@ -136,6 +136,14 @@ const hasEnded = (subscription) =>
   ['canceled', 'incomplete_expired'].includes(subscription.status);
 
 /**
+ * What Stripe says now about a subscription
+ * @param {string} subscriptionId - Stripe Subscription ID
+ * @returns {Promise<Object>} Stripe subscription
+ */
+const retrieveSubscription = (subscriptionId) =>
+  initializeStripe().subscriptions.retrieve(subscriptionId, {}, REQUEST_OPTIONS);
+
+/**
  * Cancel a subscription at period end. Safe to repeat.
  * Throws if Stripe fails or cannot be reached.
  * @param {string} subscriptionId - Stripe Subscription ID
@@ -161,11 +169,7 @@ const cancelSubscriptionAtPeriodEnd = async (subscriptionId) => {
   // Stripe refuses the change both for a subscription that already ended and for
   // one that never existed, so look at it to tell them apart.
   try {
-    const subscription = await stripeInstance.subscriptions.retrieve(
-      subscriptionId,
-      {},
-      REQUEST_OPTIONS
-    );
+    const subscription = await retrieveSubscription(subscriptionId);
     return hasEnded(subscription) ? 'canceled' : 'not_canceled';
   } catch (error) {
     if (error.code === 'resource_missing') return 'missing';
@@ -218,6 +222,7 @@ module.exports = {
   getInvoiceSubscriptionId,
   getPeriodEnd,
   hasEnded,
+  retrieveSubscription,
   cancelSubscriptionAtPeriodEnd,
   cancelSubscriptionImmediately,
   reactivateSubscription,
