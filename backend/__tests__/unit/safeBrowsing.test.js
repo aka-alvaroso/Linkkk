@@ -3,8 +3,10 @@
  */
 
 jest.mock("../../v2/utils/logger", () => ({ warn: jest.fn(), error: jest.fn(), info: jest.fn() }));
+jest.mock("../../v2/services/telegramService", () => ({ notifySafeBrowsingQuota: jest.fn() }));
 
 const safeBrowsing = require("../../v2/services/safeBrowsing");
+const telegramService = require("../../v2/services/telegramService");
 
 const okResponse = (body) => ({ ok: true, status: 200, json: async () => body });
 
@@ -100,5 +102,58 @@ describe("safeBrowsing.checkUrl", () => {
 
     expect(result).toMatchObject({ flagged: false, skipped: "timeout" });
     expect(Date.now() - started).toBeLessThan(1000);
+  });
+});
+
+describe("the daily quota", () => {
+  const MINUTE = 60 * 1000;
+  let now;
+
+  beforeEach(() => {
+    process.env.GOOGLE_SAFE_BROWSING_KEY = "test-key";
+    safeBrowsing._resetCache();
+    now = 1_800_000_000_000;
+    jest.spyOn(Date, "now").mockImplementation(() => now);
+    telegramService.notifySafeBrowsingQuota.mockResolvedValue(true);
+    global.fetch = jest.fn().mockResolvedValue(okResponse({}));
+  });
+  afterAll(() => delete process.env.GOOGLE_SAFE_BROWSING_KEY);
+
+  const check = (url, account) => safeBrowsing.checkUrl(url, { account });
+
+  it("lets an account ask about 500 new addresses a day, and says so after that", async () => {
+    for (let i = 0; i < 500; i++) await check(`https://example.com/${i}`, "user:1");
+
+    expect(await check("https://example.com/new", "user:1")).toMatchObject({ skipped: "account_quota" });
+    expect(global.fetch).toHaveBeenCalledTimes(500);
+    expect((await check("https://example.com/new", "user:2")).skipped).toBeUndefined();
+
+    now += 24 * 60 * MINUTE;
+    expect((await check("https://example.com/another", "user:1")).skipped).toBeUndefined();
+  });
+
+  it("keeps the last answer when an account has used up its repeated checks", async () => {
+    global.fetch.mockResolvedValueOnce(okResponse({ matches: [{ threatType: "MALWARE" }] }));
+    await check("https://bad.example/", "user:1");
+    for (let i = 0; i < 20; i++) await check(`https://example.com/${i}`, "user:1");
+    // Twenty busy addresses, checked again every half hour
+    for (let round = 0; round < 40; round++) {
+      now += 31 * MINUTE;
+      for (let i = 0; i < 20; i++) await check(`https://example.com/${i}`, "user:1");
+    }
+
+    expect(global.fetch).toHaveBeenCalledTimes(21 + 500);
+    expect(await check("https://example.com/0", "user:1")).toMatchObject({ flagged: false, cached: true });
+    expect(await check("https://bad.example/", "user:1")).toMatchObject({ flagged: true });
+    // New ones have their own count
+    expect((await check("https://example.com/new", "user:1")).skipped).toBeUndefined();
+  });
+
+  it("warns once a day before the quota of the whole site runs out", async () => {
+    for (let i = 0; i < 7999; i++) await check(`https://example.com/${i}`, `user:${i % 100}`);
+    expect(telegramService.notifySafeBrowsingQuota).not.toHaveBeenCalled();
+
+    for (let i = 0; i < 5; i++) await check(`https://example.org/${i}`, "user:200");
+    expect(telegramService.notifySafeBrowsingQuota.mock.calls).toEqual([[8000]]);
   });
 });

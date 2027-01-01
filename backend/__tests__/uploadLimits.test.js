@@ -11,6 +11,7 @@ jest.mock('../v2/services/cloudinary', () => ({
   deleteMetadataImage: jest.fn(),
 }));
 
+const http = require('http');
 const request = require('supertest');
 const cloudinary = require('../v2/services/cloudinary');
 const { app, createTestLink } = require('./helpers');
@@ -74,5 +75,55 @@ describe('Uploading images', () => {
       now += HOUR + 1;
     }
     expect(await upload()).toBe(200);
+  }, 60000);
+
+  it('counts the image even if whoever sends it hangs up', async () => {
+    const server = http.createServer(app);
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const boundary = 'limit';
+    const body = Buffer.concat([
+      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="logo"; filename="a.png"\r\nContent-Type: image/png\r\n\r\n`),
+      png,
+      Buffer.from(`\r\n--${boundary}--\r\n`),
+    ]);
+    const hangUp = () =>
+      new Promise((resolve) => {
+        const sent = http.request({
+          host: '127.0.0.1',
+          port: server.address().port,
+          method: 'POST',
+          path: `/link/${link.shortUrl}/qr/logo`,
+          headers: {
+            Cookie: `token=${account.token}`,
+            'Content-Type': `multipart/form-data; boundary=${boundary}`,
+            'Content-Length': body.length,
+          },
+        });
+        sent.on('error', () => {});
+        sent.on('close', () => setTimeout(resolve, 20));
+        sent.on('response', (response) => response.resume());
+        // Cloudinary takes longer than the sender waits
+        cloudinary.uploadLogo.mockImplementationOnce(async () => {
+          sent.destroy();
+          await new Promise((done) => setTimeout(done, 10));
+          return { url: 'https://res.cloudinary.com/demo/image/upload/v1/a.png', publicId: 'a' };
+        });
+        sent.end(body);
+      });
+
+    let total = 0;
+    try {
+      for (let hour = 0; hour < 3; hour++) {
+        for (let i = 0; i < 40; i++) {
+          cloudinary.uploadLogo.mockReset();
+          await hangUp();
+          total += cloudinary.uploadLogo.mock.calls.length;
+        }
+        now += HOUR + 1;
+      }
+    } finally {
+      server.close();
+    }
+    expect(total).toBe(100);
   }, 60000);
 });

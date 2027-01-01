@@ -12,10 +12,10 @@ const planLimits = require("./v2/utils/limits");
 const config = require("./v2/config/environment");
 const { getClientIp } = require("./v2/utils/clientIp");
 const {
+  addressCeiling,
   generalLimiter,
   rateLimitHandler,
-  redirectLimiter,
-  redirectHourLimiter,
+  visitLimiters,
 } = require("./v2/middlewares/security");
 
 // Initialize Sentry FIRST (before any other code)
@@ -101,7 +101,7 @@ app.use((req, res, next) => {
 
 // Visits to links. Before the general limit, which is for the site and its API:
 // they have their own, and a crowd on one wifi must not use up the other.
-const visit = [redirectLimiter, redirectHourLimiter, redirectLink];
+const visit = [...visitLimiters, redirectLink];
 
 // Public redirect endpoint via linkkk.dev/r/:shortUrl
 app.get("/r/:shortUrl", ...visit);
@@ -151,10 +151,16 @@ const corsOptions = {
   exposedHeaders: ["X-Request-ID"],
 };
 
-// The limit looks at the session, and runs first. Its answer carries the CORS
-// headers too, or the site could not tell its user what happened.
+// The limits run first, and the second one looks at the session. Their answer
+// carries the CORS headers too, or the site could not tell its user what happened.
+const refuse = (req, res) => {
+  // cors() answers these itself, as if they were allowed
+  if (req.method === "OPTIONS") return rateLimitHandler(req, res);
+  return cors(corsOptions)(req, res, () => rateLimitHandler(req, res));
+};
+app.use(addressCeiling(refuse));
 app.use(cookieParser());
-app.use(generalLimiter((req, res) => cors(corsOptions)(req, res, () => rateLimitHandler(req, res))));
+app.use(generalLimiter(refuse));
 app.use(cors(corsOptions));
 
 // Stripe webhook needs raw body for signature verification

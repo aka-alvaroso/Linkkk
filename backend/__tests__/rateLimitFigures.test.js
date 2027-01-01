@@ -80,6 +80,53 @@ describe('Working in the panel', () => {
     const answers = await repeat(12, async (i) => (await call('post', '/auth/logout', { ip, token: office[i].token, body: {} })).status);
     expect(tally(answers)).toEqual({ 200: 12 });
   });
+
+  it('lets the owner change their details and leave while someone else uses up a stolen session', async () => {
+    const { user, token } = await newAccount();
+    const other = newIp();
+    const change = (ip) => call('put', '/user', { ip, token, body: { username: user.username } });
+
+    const stolen = [];
+    for (let i = 0; i < 11; i++) stolen.push((await change(other)).status);
+    expect(stolen.pop()).toBe(429);
+    expect(stolen).not.toContain(429);
+
+    const ip = newIp();
+    expect((await change(ip)).status).not.toBe(429);
+    expect((await call('post', '/auth/logout', { ip: other, token, body: {} })).status).toBe(200);
+  });
+
+  describe('creating rules in batches', () => {
+    const rule = (conditions = 0) => ({
+      conditions: Array(conditions).fill({ field: 'is_vpn', operator: 'equals', value: true }),
+      action: { type: 'notify', settings: {} },
+    });
+    const batch = async (link, token, ip, rules) =>
+      call('post', `/link/${link.shortUrl}/rules/batch`, { ip, token, body: { rules } });
+
+    it('has the limits of the plan', async () => {
+      const { user, token } = await newAccount();
+      const link = await createTestLink(user.id, null, DESTINATION);
+      const ip = newIp();
+
+      expect((await batch(link, token, ip, [rule(), rule(3)])).body.code).toBe('CONDITION_LIMIT_EXCEEDED');
+      expect((await batch(link, token, ip, Array(4).fill(rule()))).body.code).toBe('RULE_LIMIT_EXCEEDED');
+      expect((await batch(link, token, ip, Array(2).fill(rule(2)))).status).toBe(201);
+      expect((await batch(link, token, ip, Array(2).fill(rule()))).body.code).toBe('RULE_LIMIT_EXCEEDED');
+      expect(await prisma.linkRule.count({ where: { linkId: link.id } })).toBe(2);
+
+      await prisma.user.update({ where: { id: user.id }, data: { role: 'PRO' } });
+      expect((await batch(link, token, ip, Array(4).fill(rule(3)))).status).toBe(201);
+    });
+
+    it('stops at a hundred batches an hour', async () => {
+      const { user, token } = await newAccount();
+      const link = await createTestLink(user.id, null, DESTINATION);
+      const ip = newIp();
+      const answers = await repeat(102, async () => (await batch(link, token, ip, [])).status);
+      expect(tally(answers)).toEqual({ 400: 100, 429: 2 });
+    });
+  });
 });
 
 describe('The limit for everything', () => {
@@ -130,5 +177,19 @@ describe('The limit for everything', () => {
     const refused = await call('get', '/csrf-token', { ip });
     expect(refused.headers['access-control-allow-origin']).toBe(ORIGIN);
     expect(refused.body.code).toBe('RATE_LIMIT_EXCEEDED');
+  });
+
+  it('has a ceiling for the address, sessions and browser questions included', async () => {
+    const ip = newIp();
+    const { token } = await newAccount();
+    const ask = () => call('options', '/link', { ip, 'Access-Control-Request-Method': 'GET' });
+    expect(tally(await repeat(9999, async () => (await ask()).status))).toEqual({ 204: 9999 });
+    expect((await call('get', '/csrf-token', { ip, token })).status).toBe(200);
+
+    expect((await ask()).status).toBe(429);
+    const refused = await call('get', '/csrf-token', { ip, token });
+    expect(refused.status).toBe(429);
+    expect(refused.headers['access-control-allow-origin']).toBe(ORIGIN);
+    expect((await call('get', '/csrf-token', { ip: newIp(), token })).status).toBe(200);
   });
 });

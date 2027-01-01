@@ -50,31 +50,73 @@ describe('Visits to links', () => {
     expect((await call('get', '/csrf-token', { ip })).status).toBe(200);
   });
 
-  it('also has a limit for the whole hour', async () => {
+  it('also has a limit for the whole day', async () => {
     const { user } = await newAccount();
     const response = await visit(await createTestLink(user.id, null, DESTINATION), newIp());
     expect(landed(response)).toBe('destination');
-    expect(response.headers['ratelimit-policy']).toBe('6000;w=3600');
+    expect(response.headers['ratelimit-policy']).toBe('30000;w=86400');
   });
 
-  it('lets a room type a shared password, mistakes included', async () => {
-    const { user } = await newAccount();
-    const link = await createTestLink(user.id, null, DESTINATION);
-    await prisma.linkRule.create({
-      data: {
-        linkId: link.id,
-        actionType: 'password_gate',
-        actionSettings: { passwordHash: await bcryptjs.hash('Right123!', 10) },
-      },
+  describe('with a password', () => {
+    const RIGHT = 'Right123!';
+    let hash;
+    beforeAll(async () => {
+      hash = await bcryptjs.hash(RIGHT, 10);
     });
-    const ip = newIp();
-    const attempt = async (password) =>
+
+    const protectedLink = async () => {
+      const { user } = await newAccount();
+      const link = await createTestLink(user.id, null, DESTINATION);
+      await prisma.linkRule.create({
+        data: { linkId: link.id, actionType: 'password_gate', actionSettings: { passwordHash: hash } },
+      });
+      return link;
+    };
+    const attempt = async (link, ip, password = RIGHT) =>
       (await call('post', `/link/${link.shortUrl}/verify-password`, { ip, body: { password } })).status;
 
-    for (let i = 0; i < 9; i++) expect(await attempt('wrong')).toBe(403);
-    expect(await attempt('Right123!')).toBe(200);
-    expect(await attempt('wrong')).toBe(403);
-    expect(await attempt('wrong')).toBe(429);
+    it('also limits whoever repeats the right one', async () => {
+      const link = await protectedLink();
+      const ip = newIp();
+      expect(tally(await repeat(62, () => attempt(link, ip)))).toEqual({ 200: 60, 429: 2 });
+      expect(await attempt(link, newIp())).toBe(200);
+    });
+
+    it('takes the turn of a visit', async () => {
+      const link = await protectedLink();
+      const ip = newIp();
+      const left = async () => Number((await visit(link, ip)).headers['ratelimit-remaining']);
+      const before = await left();
+      await attempt(link, ip);
+      expect(await left()).toBe(before - 2);
+    });
+
+    it('opens for forty people at once, from one wifi or from many', async () => {
+      const link = await protectedLink();
+      const ip = newIp();
+      const together = await Promise.all(
+        Array.from({ length: 40 }, (_, i) => attempt(link, i % 2 ? ip : newIp()))
+      );
+      expect(tally(together)).toEqual({ 200: 40 });
+    });
+
+    it('cannot be closed to the rest from one address', async () => {
+      const link = await protectedLink();
+      const ip = newIp();
+      const together = await Promise.all(Array.from({ length: 30 }, () => attempt(link, ip, 'wrong')));
+      expect(tally(together)).toEqual({ 403: 5, 429: 25 });
+      expect(await attempt(link, ip)).toBe(429);
+      expect(await attempt(link, newIp())).toBe(200);
+    });
+
+    it('only counts wrong passwords against the link, twenty from everywhere', async () => {
+      const link = await protectedLink();
+      for (let i = 0; i < 25; i++) {
+        expect((await call('post', `/link/${link.shortUrl}/verify-password`, { ip: newIp(), body: {} })).status).toBe(400);
+      }
+      const together = await Promise.all(Array.from({ length: 25 }, () => attempt(link, newIp(), 'wrong')));
+      expect(tally(together)).toEqual({ 403: 20, 429: 5 });
+    });
   });
 });
 
@@ -108,6 +150,8 @@ describe('Signing in', () => {
     for (let i = 0; i < 40; i++) answers.push(await signIn(ip, 'someone'));
 
     expect(tally(answers)).toEqual({ 401: 5, 429: 35 });
+    const refused = await call('post', '/auth/login', { ip, body: { usernameOrEmail: 'someone', password: 'x' } });
+    expect(refused.body.code).toBe('LOGIN_LIMIT_EXCEEDED');
     expect(await signIn(ip, user.username, password)).toBe(200);
   });
 });

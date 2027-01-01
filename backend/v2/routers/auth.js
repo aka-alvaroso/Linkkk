@@ -2,7 +2,6 @@ const express = require("express");
 const router = express.Router();
 const { auth, authGuest, optionalGuest, optionalAuth } = require("../middlewares/auth");
 const {
-  authLimiter,
   validateLimiter,
   loginLimiter,
   loginAddressLimiter,
@@ -31,7 +30,8 @@ const {
 } = require("../controllers/auth");
 
 router.get("/validate", optionalAuth, validateLimiter, validateSession);
-router.post("/logout", auth, authLimiter, logout);
+// Leaving has no limit of its own: nothing may keep people from closing a session
+router.post("/logout", auth, logout);
 
 router.post("/guest", guestLimiter, createGuestSession);
 router.post("/register", registerLimiter, optionalGuest, register);

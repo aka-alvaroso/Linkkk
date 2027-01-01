@@ -132,6 +132,13 @@ const ERRORS = {
     statusCode: 400,
     retryable: false,
   },
+  DESTINATION_CHECK_LIMIT_EXCEEDED: {
+    code: "DESTINATION_CHECK_LIMIT_EXCEEDED",
+    message: "Too many new destinations today",
+    userMessage: "You've used too many new destinations today. Try again tomorrow",
+    statusCode: 429,
+    retryable: true,
+  },
   LINK_LIMIT_EXCEEDED: {
     code: "LINK_LIMIT_EXCEEDED",
     message: "Link limit exceeded",
@@ -280,6 +287,21 @@ const ERRORS = {
     code: "RATE_LIMIT_EXCEEDED",
     message: "Too many requests",
     userMessage: "Too many requests. Please try again later",
+    statusCode: 429,
+    retryable: true,
+  },
+  LOGIN_LIMIT_EXCEEDED: {
+    code: "LOGIN_LIMIT_EXCEEDED",
+    message: "Too many failed sign-ins from this connection. Try again in 15 minutes",
+    userMessage:
+      "Too many failed sign-ins from this connection, maybe by someone else who shares it. Try again in 15 minutes",
+    statusCode: 429,
+    retryable: true,
+  },
+  PASSWORD_VERIFY_LIMIT_EXCEEDED: {
+    code: "PASSWORD_VERIFY_LIMIT_EXCEEDED",
+    message: "Too many password attempts for this link. Please try again later.",
+    userMessage: "Too many password attempts for this link. Please try again later.",
     statusCode: 429,
     retryable: true,
   },
@@ -437,6 +459,7 @@ ERRORS.categories = {
     "SHORT_URL_EXISTS",
     "LINK_LIMIT_EXCEEDED",
     "UNSAFE_DESTINATION_URL",
+    "DESTINATION_CHECK_LIMIT_EXCEEDED",
     "LINK_NO_PASSWORD",
     "LINK_DISABLED",
     "LINK_EXPIRED",
@@ -456,7 +479,7 @@ ERRORS.categories = {
     "TAGS_PER_LINK_EXCEEDED",
     "TAGS_NOT_AVAILABLE",
   ],
-  RATE_LIMIT: ["RATE_LIMIT_EXCEEDED"],
+  RATE_LIMIT: ["RATE_LIMIT_EXCEEDED", "LOGIN_LIMIT_EXCEEDED", "PASSWORD_VERIFY_LIMIT_EXCEEDED"],
   SYSTEM: ["INTERNAL_ERROR", "DATABASE_ERROR"],
 };
 

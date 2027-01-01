@@ -38,13 +38,13 @@ const newIp = () => `198.51.100.${++network}`;
 
 let people = 0;
 const newAccount = () => {
-  const name = `figures_${process.pid}_${++people}`;
+  const name = `figures_${Date.now().toString(36)}_${++people}`;
   return require('./helpers').createTestUser(name, `${name}@test.com`);
 };
 
 // One server and a few connections for the thousands of requests of these tests:
 // with a new one for each, the computer runs out of ports.
-const agent = new http.Agent({ keepAlive: true, maxSockets: 10 });
+const agent = new http.Agent({ keepAlive: true, maxSockets: 40 });
 let listening;
 const listen = () =>
   (listening ??= new Promise((resolve) => {

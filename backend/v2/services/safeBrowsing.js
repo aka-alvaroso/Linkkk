@@ -12,10 +12,16 @@
  * Results are cached per URL (clean results shorter than flagged ones) so a
  * busy link costs at most one lookup per TTL, and redirects normally answer
  * from memory.
+ *
+ * Google gives the whole site one daily quota, so each account has its share:
+ * one for addresses we know nothing about and another for asking again. With
+ * the second one used up, the last answer still counts for a day.
  */
 
 const NodeCache = require("node-cache");
 const logger = require("../utils/logger");
+const telegramService = require("./telegramService");
+const { createQuota } = require("../utils/quota");
 
 const API_URL = "https://safebrowsing.googleapis.com/v4/threatMatches:find";
 
@@ -33,6 +39,14 @@ const intFromEnv = (name, fallback) => {
 
 const CLEAN_TTL_SECONDS = 30 * 60;
 const FLAGGED_TTL_SECONDS = 6 * 60 * 60;
+const DAY_SECONDS = 24 * 60 * 60;
+
+const DAY = { windowMs: DAY_SECONDS * 1000 };
+const newAddresses = createQuota({ ...DAY, max: 500 });
+const repeatedChecks = createQuota({ ...DAY, max: 500 });
+// Of the whole site. Google gives 10,000 a day unless more are asked for
+const WARN_AT = 8000;
+const allChecks = createQuota({ ...DAY, max: Infinity });
 
 const cache = new NodeCache({ maxKeys: 20000, useClones: false, checkperiod: 600 });
 
@@ -41,8 +55,9 @@ const isEnabled = () => !!process.env.GOOGLE_SAFE_BROWSING_KEY;
 const CLEAN = Object.freeze({ flagged: false, threats: [] });
 
 const cacheResult = (url, result) => {
+  const ttl = result.flagged ? FLAGGED_TTL_SECONDS : CLEAN_TTL_SECONDS;
   try {
-    cache.set(url, result, result.flagged ? FLAGGED_TTL_SECONDS : CLEAN_TTL_SECONDS);
+    cache.set(url, { result, freshUntil: Date.now() + ttl * 1000 }, DAY_SECONDS);
   } catch {
     // maxKeys reached: just don't cache
   }
@@ -52,15 +67,24 @@ const cacheResult = (url, result) => {
  * Looks a URL up in Safe Browsing.
  *
  * @param {string} url
- * @param {{ timeoutMs?: number }} [options]
+ * @param {{ timeoutMs?: number, account?: string }} [options] account: who the
+ *   check counts for. `skipped: "account_quota"` means it has no more for today.
  * @returns {Promise<{ flagged: boolean, threats: string[], skipped?: string, cached?: boolean }>}
  */
-const checkUrl = async (url, { timeoutMs } = {}) => {
+const checkUrl = async (url, { timeoutMs, account } = {}) => {
   if (!isEnabled()) return { ...CLEAN, skipped: "not_configured" };
   if (typeof url !== "string" || !url) return { ...CLEAN, skipped: "invalid_url" };
 
-  const cached = cache.get(url);
-  if (cached) return { ...cached, cached: true };
+  const last = cache.get(url);
+  if (last && Date.now() < last.freshUntil) return { ...last.result, cached: true };
+
+  if (account && !(last ? repeatedChecks : newAddresses).take(account)) {
+    return last ? { ...last.result, cached: true } : { ...CLEAN, skipped: "account_quota" };
+  }
+  if (allChecks.add("site") === WARN_AT) {
+    logger.warn("[SafeBrowsing] Close to the daily quota", { checks: WARN_AT });
+    telegramService.notifySafeBrowsingQuota(WARN_AT).catch(() => {});
+  }
 
   const timeout = timeoutMs ?? intFromEnv("SAFE_BROWSING_TIMEOUT_MS", 2000);
   const controller = new AbortController();
@@ -106,7 +130,10 @@ const checkUrl = async (url, { timeoutMs } = {}) => {
   }
 };
 
-const _resetCache = () => cache.flushAll();
+const _resetCache = () => {
+  cache.flushAll();
+  [newAddresses, repeatedChecks, allChecks].forEach((quota) => quota.reset());
+};
 
 module.exports = {
   checkUrl,

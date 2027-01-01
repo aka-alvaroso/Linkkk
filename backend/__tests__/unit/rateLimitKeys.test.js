@@ -8,15 +8,17 @@ const express = require("express");
 const request = require("supertest");
 const config = require("../../v2/config/environment");
 const { throughCloudflare } = require("../throughCloudflare");
-const { generalLimiter, rateLimitHandler, uploadLimiters, ...security } = require("../../v2/middlewares/security");
+const { addressCeiling, generalLimiter, rateLimitHandler, visitLimiters, ...security } = require("../../v2/middlewares/security");
 const limiters = {
   ...security,
-  uploadHourLimiter: uploadLimiters[0],
-  uploadDayLimiter: uploadLimiters[1],
+  visitMinuteLimiter: visitLimiters[0],
+  visitHourLimiter: visitLimiters[1],
+  visitDayLimiter: visitLimiters[2],
   ...require("../../v2/middlewares/rateLimiter"),
 };
 
-const BY_LINK = ["passwordVerifyGlobalLimiter"];
+// The account and the address, so that a stolen session has its own count
+const BY_ACCOUNT_AND_VISITOR = ["authLimiter"];
 const BY_EMAIL = ["forgotPasswordEmailLimiter"];
 // Before having a session, or for people who don't need one
 const ALWAYS_BY_VISITOR = [
@@ -28,11 +30,12 @@ const ALWAYS_BY_VISITOR = [
   "forgotPasswordLimiter",
   "resetPasswordLimiter",
   "passwordVerifyLimiter",
-  "redirectLimiter",
-  "redirectHourLimiter",
+  "visitMinuteLimiter",
+  "visitHourLimiter",
+  "visitDayLimiter",
 ];
 const BY_ACCOUNT = Object.keys(limiters).filter(
-  (name) => ![...ALWAYS_BY_VISITOR, ...BY_LINK, ...BY_EMAIL].includes(name)
+  (name) => ![...ALWAYS_BY_VISITOR, ...BY_ACCOUNT_AND_VISITOR, ...BY_EMAIL].includes(name)
 );
 
 const app = express();
@@ -42,9 +45,8 @@ app.use((req, res, next) => {
   next();
 });
 for (const [name, limiter] of Object.entries(limiters)) {
-  // Some only count the attempts that fail, and the images of a day the ones that don't
-  const status = name === "uploadDayLimiter" ? 200 : 403;
-  app.get(`/${name}/:shortUrl`, limiter, (req, res) => res.sendStatus(status));
+  // Some only count the attempts that fail
+  app.get(`/${name}/:shortUrl`, limiter, (req, res) => res.sendStatus(403));
 }
 
 /** How many requests the visitor has left after this one. */
@@ -54,10 +56,10 @@ const left = async (name, headers, user) => {
 };
 
 it("covers every limiter", () => {
-  expect(BY_ACCOUNT.length).toBe(18);
+  expect(BY_ACCOUNT.length).toBe(17);
 });
 
-describe.each([...ALWAYS_BY_VISITOR, ...BY_ACCOUNT])("%s, without a session", (name) => {
+describe.each([...ALWAYS_BY_VISITOR, ...BY_ACCOUNT, ...BY_ACCOUNT_AND_VISITOR])("%s, without a session", (name) => {
   it("follows the visitor across Cloudflare servers and tells visitors apart", async () => {
     const first = await left(name, throughCloudflare("198.51.100.1", { edge: "172.70.1.1" }));
     const second = await left(name, throughCloudflare("198.51.100.1", { edge: "162.158.9.9" }));
@@ -92,6 +94,14 @@ it.each(BY_ACCOUNT)("%s counts by account, wherever it connects from", async (na
 
   expect(elsewhere).toBe(first - 1);
   expect(otherAccount).toBe(first);
+});
+
+it.each(BY_ACCOUNT_AND_VISITOR)("%s counts apart each account and each address", async (name) => {
+  const first = await left(name, throughCloudflare("198.51.100.1"), 7);
+
+  expect(await left(name, throughCloudflare("203.0.113.9"), 7)).toBe(first);
+  expect(await left(name, throughCloudflare("198.51.100.1"), 8)).toBe(first);
+  expect(await left(name, throughCloudflare("198.51.100.1"), 7)).toBe(first - 1);
 });
 
 it.each(ALWAYS_BY_VISITOR)("%s counts by address whoever asks", async (name) => {

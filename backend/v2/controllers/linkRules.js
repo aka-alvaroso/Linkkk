@@ -434,7 +434,23 @@ const createMultipleLinkRules = async (req, res) => {
     return errorResponse(res, ERRORS.INVALID_DATA, passwordIssues);
   }
 
+  // Same limits as creating them one by one
+  const limits = getLimitsForUser(user, guest);
+  if (
+    limits.conditionsPerRule !== null &&
+    rules.some(({ conditions }) => conditions?.length > limits.conditionsPerRule)
+  ) {
+    return errorResponse(res, ERRORS.CONDITION_LIMIT_EXCEEDED);
+  }
+
   try {
+    if (limits.rulesPerLink !== null) {
+      const existing = await prisma.linkRule.count({ where: { linkId: link.id } });
+      if (existing + rules.length > limits.rulesPerLink) {
+        return errorResponse(res, ERRORS.RULE_LIMIT_EXCEEDED);
+      }
+    }
+
     const createdRules = [];
 
     // Create each rule in a transaction

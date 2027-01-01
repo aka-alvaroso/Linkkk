@@ -6,11 +6,12 @@ const {
   getLinksLimiter,
   updateLinkLimiter,
   passwordVerifyLimiter,
-  passwordVerifyGlobalLimiter,
+  visitLimiters,
   createRuleLimiter,
+  createRuleBatchLimiter,
   updateRuleLimiter,
   deleteRuleLimiter,
-  uploadLimiters,
+  uploadLimiter,
 } = require("../middlewares/security");
 
 const {
@@ -60,11 +61,12 @@ router.put("/:shortUrl", auth, updateLinkLimiter, updateLink);
 router.delete("/:shortUrl", auth, deleteRuleLimiter, deleteLink);
 
 // Password verification (public endpoint - no auth required)
-// SECURITY: Apply both per-IP and global rate limiters to prevent brute force
+// Going in with a password is a visit too, and counts as one. Wrong passwords have
+// their own limits (passwordAttempts.js).
 router.post(
   "/:shortUrl/verify-password",
-  passwordVerifyGlobalLimiter, // Apply global limit first
-  passwordVerifyLimiter, // Then per-IP limit
+  passwordVerifyLimiter,
+  ...visitLimiters,
   verifyPasswordGate
 );
 
@@ -74,7 +76,7 @@ router.get("/:shortUrl/rules", auth, getLinksLimiter, getLinkRules);
 router.get("/:shortUrl/rules/:ruleId", auth, getLinksLimiter, getLinkRule);
 router.put("/:shortUrl/rules/:ruleId", auth, updateRuleLimiter, updateLinkRule);
 router.delete("/:shortUrl/rules/:ruleId", auth, deleteRuleLimiter, deleteLinkRule);
-router.post("/:shortUrl/rules/batch", auth, createRuleLimiter, createMultipleLinkRules);
+router.post("/:shortUrl/rules/batch", auth, createRuleBatchLimiter, createMultipleLinkRules);
 
 // QR Code routes (registered users only - guests cannot access QR features)
 router.get("/:shortUrl/qr", auth, authUser, getLinksLimiter, getQRConfig);
@@ -85,7 +87,7 @@ router.post(
   "/:shortUrl/qr/logo",
   auth,
   authUser,
-  uploadLimiters,
+  uploadLimiter,
   upload.single("logo"),
   handleMulterError,
   validateRealMimeType,
@@ -105,7 +107,7 @@ router.post(
   "/:shortUrl/metadata/image",
   auth,
   authUser,
-  uploadLimiters,
+  uploadLimiter,
   upload.single("image"),
   handleMulterError,
   validateRealMimeType,
