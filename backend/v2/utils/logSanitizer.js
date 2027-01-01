@@ -7,15 +7,21 @@
  */
 
 const crypto = require('crypto');
+const config = require('../config/environment');
+const { getClientIp } = require('./clientIp');
+
+// There are few enough addresses to try them all, so a plain hash hides
+// nothing. The key comes from a secret we already have, and is only for this.
+const LOG_KEY = crypto.hkdfSync('sha256', config.security.jwt.authSecret, '', 'linkkk:log-values', 32);
 
 /**
- * Hash a value using SHA-256
+ * Hash a value with a key (HMAC-SHA-256)
  * Returns first 16 characters of hash for readability
  */
 const hashValue = (value) => {
   if (!value) return null;
   return crypto
-    .createHash('sha256')
+    .createHmac('sha256', Buffer.from(LOG_KEY))
     .update(String(value))
     .digest('hex')
     .substring(0, 16);
@@ -24,7 +30,7 @@ const hashValue = (value) => {
 /**
  * Sanitize an IP address
  * @param {string} ip - IP address to sanitize
- * @returns {string} - Hashed IP (first 16 chars of SHA-256)
+ * @returns {string} - Hashed IP (first 16 chars of HMAC-SHA-256)
  */
 const sanitizeIp = (ip) => {
   if (!ip) return null;
@@ -34,7 +40,7 @@ const sanitizeIp = (ip) => {
 /**
  * Sanitize an email address
  * @param {string} email - Email to sanitize
- * @returns {string} - Hashed email (first 16 chars of SHA-256)
+ * @returns {string} - Hashed email (first 16 chars of HMAC-SHA-256)
  */
 const sanitizeEmail = (email) => {
   if (!email) return null;
@@ -44,7 +50,7 @@ const sanitizeEmail = (email) => {
 /**
  * Sanitize a username
  * @param {string} username - Username to sanitize
- * @returns {string} - Hashed username (first 16 chars of SHA-256)
+ * @returns {string} - Hashed username (first 16 chars of HMAC-SHA-256)
  */
 const sanitizeUsername = (username) => {
   if (!username) return null;
@@ -69,7 +75,7 @@ const sanitizeRequest = (req) => {
   return {
     method: req.method,
     url: req.url,
-    ip: sanitizeIp(req.ip),
+    ip: sanitizeIp(getClientIp(req)),
     userId: req.user?.id || null,
     guestId: req.guest?.guestSessionId || null,
     userAgent: req.headers['user-agent'] || null,
@@ -89,7 +95,7 @@ const sanitizeError = (err, req) => {
     code: err.code,
     url: req.url,
     method: req.method,
-    ip: sanitizeIp(req.ip),
+    ip: sanitizeIp(getClientIp(req)),
     userId: req.user?.id || null,
     guestId: req.guest?.guestSessionId || null,
   };

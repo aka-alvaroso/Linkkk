@@ -26,7 +26,7 @@ let alertedAt = null;
  * `alert` is true when the total has run out and it wasn't notified in the
  * last 24 hours.
  *
- * @param {{ linkId: number, ip: string }} attempt - `ip` identifies the visitor (see quotaKey)
+ * @param {{ linkId: number, ip: string }} attempt - `ip` identifies the visitor (see networkKey)
  * @returns {{ allowed: boolean, alert: boolean, release?: () => void }}
  */
 const claimBlockedAccess = ({ linkId, ip }, now = Date.now()) => {

@@ -50,53 +50,7 @@ describe("CSRF Protection", () => {
       process.env.NODE_ENV = "test";
     });
 
-    // SKIP: CSRF is disabled in test mode (config.security.csrf.enabled = !isTest)
-    // Changing NODE_ENV at runtime doesn't reload the config module
-    // These tests would need to be run in a separate test suite with NODE_ENV=production from the start
-    it.skip("should reject POST request without CSRF token", async () => {
-      const timestamp = Date.now();
-      const { token } = await createTestUser(
-        `csrf_test_${timestamp}`,
-        `csrf_${timestamp}@example.com`
-      );
-
-      const response = await request(app)
-        .post("/link")
-        .set("Cookie", `token=${token}`)
-        .send({
-          longUrl: "https://example.com",
-        })
-        .expect(403);
-
-      expect(response.body.success).toBe(false);
-      expect(response.body.code).toBe("CSRF_TOKEN_MISSING");
-    });
-
-    it.skip("should reject request with mismatched CSRF tokens", async () => {
-      const timestamp = Date.now();
-      const { token } = await createTestUser(
-        `csrf_test_${timestamp}`,
-        `csrf_${timestamp}@example.com`
-      );
-
-      const { csrfToken, cookies } = await getCsrfToken();
-
-      const response = await request(app)
-        .post("/link")
-        .set("Cookie", [
-          `token=${token}`,
-          cookies[0], // csrfToken cookie
-        ])
-        .set("X-CSRF-Token", "wrong-token-value") // Wrong token in header
-        .send({
-          longUrl: "https://example.com",
-        })
-        .expect(403);
-
-      expect(response.body.success).toBe(false);
-      expect(response.body.code).toBe("CSRF_TOKEN_INVALID");
-    });
-
+    // The protection itself is off here (see production.test.js for the real one)
     it("should accept request with valid CSRF token", async () => {
       const timestamp = Date.now();
       const { token } = await createTestUser(

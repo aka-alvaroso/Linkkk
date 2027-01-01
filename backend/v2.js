@@ -10,6 +10,7 @@ const planLimits = require("./v2/utils/limits");
 
 // Load centralized configuration
 const config = require("./v2/config/environment");
+const { getClientIp, visitorKey } = require("./v2/utils/clientIp");
 
 // Initialize Sentry FIRST (before any other code)
 const sentryService = require("./v2/services/sentry");
@@ -101,7 +102,7 @@ const generalLimiter = rateLimit({
   },
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req) => req.ip,
+  keyGenerator: visitorKey,
 });
 
 app.use(generalLimiter);
@@ -251,8 +252,7 @@ app.use("/domain", csrfProtection, domainRouter);
 
 // Internal endpoint for Caddy on-demand TLS — only reachable from localhost
 app.get("/internal/check-domain", (req, res, next) => {
-  const ip = req.ip || "";
-  if (ip !== "127.0.0.1" && ip !== "::1" && ip !== "::ffff:127.0.0.1") {
+  if (getClientIp(req) !== "127.0.0.1") {
     return res.sendStatus(403);
   }
   return next();
