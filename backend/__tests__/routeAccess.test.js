@@ -45,8 +45,10 @@ const GLOBALS = [
   '<anonymous>', '<anonymous>', // Sentry request and tracing
   'helmetMiddleware',
   '<anonymous>', // security headers
+  '<anonymous>', // ceiling for each address
+  'cookieParser',
   '<anonymous>', // general rate limit
-  'corsMiddleware', 'cookieParser',
+  'corsMiddleware',
   '<anonymous>', // JSON body
   'urlencodedParser',
   '<anonymous>', // content type
