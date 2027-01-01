@@ -4,7 +4,8 @@
 
 jest.mock("../../v2/prisma/client", () => ({}));
 
-const { truncateIp, quotaKey, cleanReason } = require("../../v2/utils/blockedAccess");
+const { truncateIp, cleanReason } = require("../../v2/utils/blockedAccess");
+const { networkKey } = require("../../v2/utils/clientIp");
 
 describe("truncateIp", () => {
   it.each([
@@ -23,7 +24,7 @@ describe("truncateIp", () => {
   });
 });
 
-describe("quotaKey", () => {
+describe("networkKey", () => {
   it.each([
     ["the exact IPv4", "203.0.113.77", "203.0.113.77"],
     ["the /64 network of an IPv6", "2001:db8:1:2:aaaa:bbbb:cccc:dddd", "2001:db8:1:2"],
@@ -31,7 +32,7 @@ describe("quotaKey", () => {
     ["the text itself when it isn't an IP", "unknown", "unknown"],
     ["nothing when there is nothing", undefined, ""],
   ])("is %s", (_, ip, expected) => {
-    expect(quotaKey(ip)).toBe(expected);
+    expect(networkKey(ip)).toBe(expected);
   });
 });
 

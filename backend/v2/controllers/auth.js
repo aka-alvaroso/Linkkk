@@ -14,6 +14,8 @@ const {
 const { hashPassword, passwordChangeCutoff } = require("../utils/password");
 const { sendPasswordResetEmail } = require("../services/emailService");
 const config = require("../config/environment");
+const { getClientIp } = require("../utils/clientIp");
+const { sanitizeIp } = require("../utils/logSanitizer");
 const telegramService = require("../services/telegramService");
 const logger = require("../utils/logger");
 const sentryService = require("../services/sentry");
@@ -225,7 +227,7 @@ const login = async (req, res) => {
       logger.warn("Login attempt on blocked account", {
         type: "AUTH",
         userId: user.id,
-        ip: req.ip,
+        ip: sanitizeIp(getClientIp(req)),
       });
       return errorResponse(res, ERRORS.INVALID_CREDENTIALS);
     }
@@ -260,9 +262,7 @@ const login = async (req, res) => {
     logger.info("User logged in successfully", {
       type: "AUTH",
       userId: user.id,
-      username: user.username,
-      email: user.email,
-      ip: req.ip,
+      ip: sanitizeIp(getClientIp(req)),
     });
 
     // Notify Telegram (non-blocking)
@@ -328,7 +328,7 @@ const forgotPassword = async (req, res) => {
       logger.warn("Password reset requested for blocked account", {
         type: "AUTH",
         userId: user.id,
-        ip: req.ip,
+        ip: sanitizeIp(getClientIp(req)),
       });
       return;
     }
@@ -362,7 +362,7 @@ const forgotPassword = async (req, res) => {
     logger.info("Password reset requested", {
       type: "AUTH",
       userId: user.id,
-      ip: req.ip,
+      ip: sanitizeIp(getClientIp(req)),
     });
   };
 
@@ -454,7 +454,7 @@ const resetPassword = async (req, res) => {
     logger.info("Password reset completed", {
       type: "AUTH",
       userId,
-      ip: req.ip,
+      ip: sanitizeIp(getClientIp(req)),
     });
 
     return successResponse(res, { reset: true });

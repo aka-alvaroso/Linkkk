@@ -4,25 +4,11 @@ const prisma = require("../prisma/client");
 const logger = require("./logger");
 const telegramService = require("../services/telegramService");
 const { parseBrowser } = require("./browser");
+const { networkKey, ipv6Prefix } = require("./clientIp");
 const { removeUnstorable } = require("./text");
 const { claimBlockedAccess, MAX_TOTAL } = require("./blockedAccessQuota");
 
 const MAX_REASON_LENGTH = 120;
-
-/** The first `count` groups of an IPv6, written always the same way. */
-const ipv6Prefix = (ip, count) => {
-  const groups = (part) => (part ? part.split(":") : []);
-  const [head, tail] = ip.split("%")[0].split("::").map(groups);
-  if (tail) {
-    // "::" stands for the missing groups; an embedded IPv4 takes the place of two
-    const written = [...head, ...tail].reduce((n, group) => n + (group.includes(".") ? 2 : 1), 0);
-    head.push(...Array(8 - written).fill("0"), ...tail);
-  }
-  return head
-    .slice(0, count)
-    .map((group) => parseInt(group, 16).toString(16))
-    .join(":");
-};
 
 /**
  * Drops the part of an IP that points to a single connection: the last number
@@ -32,12 +18,6 @@ const truncateIp = (ip) => {
   if (net.isIPv4(ip)) return `${ip.split(".").slice(0, 3).join(".")}.0`;
   return net.isIPv6(ip) ? `${ipv6Prefix(ip, 3)}::` : "";
 };
-
-/**
- * What counts as the same visitor for the limits. An IPv6 connection gets a
- * whole /64 network and can use any address in it, so the network counts.
- */
-const quotaKey = (ip) => (net.isIPv6(ip) ? ipv6Prefix(ip, 4) : ip || "");
 
 /** Rule reasons are stored HTML-escaped; here they are shown as plain text. */
 const cleanReason = (reason) => {
@@ -52,7 +32,7 @@ const cleanReason = (reason) => {
  * Never throws: the visitor gets the same answer whether it is saved or not.
  */
 const trackBlockedAccess = async (link, { userAgent, ip, country, isVpn, isDatacenter, source, blockLabel }) => {
-  const { allowed, alert, release } = claimBlockedAccess({ linkId: link.id, ip: quotaKey(ip) });
+  const { allowed, alert, release } = claimBlockedAccess({ linkId: link.id, ip: networkKey(ip) });
   if (alert) telegramService.notifyBlockedAccessLimit(MAX_TOTAL).catch(() => {});
   if (!allowed) return;
 
@@ -78,4 +58,4 @@ const trackBlockedAccess = async (link, { userAgent, ip, country, isVpn, isDatac
   }
 };
 
-module.exports = { trackBlockedAccess, truncateIp, quotaKey, cleanReason };
+module.exports = { trackBlockedAccess, truncateIp, cleanReason };
