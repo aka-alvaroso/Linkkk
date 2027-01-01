@@ -848,8 +848,8 @@
     "poweredBy": "Desarrollado por"
   },
   "Page429": {
-    "title": "Demasiadas peticiones",
-    "description": "Has realizado demasiadas peticiones en poco tiempo. Espera un momento antes de intentarlo de nuevo.",
+    "title": "Demasiadas visitas a la vez",
+    "description": "Ahora mismo llegan muchas visitas desde tu conexión. Espera unos minutos y vuelve a abrir el enlace.",
     "goToHome": "Ir al inicio",
     "poweredBy": "Desarrollado por"
   },
