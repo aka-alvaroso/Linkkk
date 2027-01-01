@@ -134,6 +134,32 @@ describe('Working in the panel', () => {
       expect(await prisma.linkRule.count({ where: { linkId: link.id } })).toBe(3);
     }, 30000);
 
+    it.each([
+      ['one by one', (link, token, ip) => call('post', `/link/${link.shortUrl}/rules`, { ip, token, body: rule() })],
+      ['in a batch', (link, token, ip) => batch(link, token, ip, [rule()])],
+    ])('waits for whoever is creating rules on the same link, %s', async (_, create) => {
+      const { user, token } = await newAccount();
+      const link = await createTestLink(user.id, null, DESTINATION);
+      const other = await createTestLink(user.id, null, DESTINATION);
+      const ip = newIp();
+      let waiting;
+
+      // Somebody else fills the link, and it is not seen until they finish
+      await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "Link" WHERE id = ${link.id} FOR NO KEY UPDATE`;
+        for (let i = 0; i < 3; i++) {
+          await tx.linkRule.create({ data: { linkId: link.id, actionType: 'notify', actionSettings: {} } });
+        }
+        waiting = create(link, token, ip);
+        // Another link doesn't wait
+        expect((await create(other, token, ip)).status).toBe(201);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }, { timeout: 10000 });
+
+      expect((await waiting).body.code).toBe('RULE_LIMIT_EXCEEDED');
+      expect(await prisma.linkRule.count({ where: { linkId: link.id } })).toBe(3);
+    });
+
     it('stops at a hundred batches an hour', async () => {
       const { user, token } = await newAccount();
       const link = await createTestLink(user.id, null, DESTINATION);
@@ -154,6 +180,19 @@ describe('The limit for everything', () => {
 
     const first = await remaining({ ip });
     expect(await remaining({ ip, token: forged })).toBe(first - 1);
+  });
+
+  it('does not count the visits to links, with a session or without it', async () => {
+    const { user, token } = await newAccount();
+    const link = await createTestLink(user.id, null, DESTINATION);
+    for (const visitor of [{ ip: newIp() }, { ip: newIp(), token }]) {
+      const left = () => remaining(visitor, '/none/none');
+      const first = await left();
+      for (const [path, host] of [[`/r/${link.shortUrl}`, 'linkkk.dev'], ['/r/nothing', 'linkkk.dev'], [`/${link.shortUrl}`, 'go.figures-any.com']]) {
+        expect((await call('get', path, { ...visitor, Host: host })).headers['ratelimit-policy']).toBe('30000;w=86400');
+      }
+      expect(await left()).toBe(first - 1);
+    }
   });
 
   it('does not let an older session use up the one in use', async () => {

@@ -1,18 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { accountErrorKey, needsProvider, providerName, readConfirmation, keepEmail, takeEmail } from '../app/utils/accountOwner.ts';
+import { accountErrorKey, needsProvider, providerName, readConfirmation, keepEmail, takeEmail, loginNoticeKey, isTooManyAttempts } from '../app/utils/accountOwner.ts';
 
 const messages = (locale) =>
   JSON.parse(readFileSync(new URL(`../messages/${locale}.json`, import.meta.url), 'utf8')).SettingsPage;
 
 test('every refusal of the server has its own message in both languages', () => {
   const refusals = [
-    { status: 400, code: 'CURRENT_PASSWORD_REQUIRED' },
-    { status: 400, code: 'CURRENT_PASSWORD_INVALID' },
-    { status: 403, code: 'ACCOUNT_CONFIRMATION_REQUIRED' },
-    { status: 429, code: 'RATE_LIMIT_EXCEEDED' },
-    { status: 409, code: 'EMAIL_EXISTS' },
+    { statusCode: 400, code: 'CURRENT_PASSWORD_REQUIRED' },
+    { statusCode: 400, code: 'CURRENT_PASSWORD_INVALID' },
+    { statusCode: 403, code: 'ACCOUNT_CONFIRMATION_REQUIRED' },
+    { statusCode: 429, code: 'RATE_LIMIT_EXCEEDED' },
+    { statusCode: 409, code: 'EMAIL_EXISTS' },
   ];
   const keys = refusals.map(accountErrorKey);
   assert.equal(new Set(keys).size, refusals.length);
@@ -20,7 +20,7 @@ test('every refusal of the server has its own message in both languages', () => 
 });
 
 test('anything else has none', () => {
-  for (const error of [null, new Error('x'), { status: 500, code: 'INTERNAL_ERROR' }, { status: 403 }]) {
+  for (const error of [null, new Error('x'), { statusCode: 500, code: 'INTERNAL_ERROR' }, { statusCode: 403 }]) {
     assert.equal(accountErrorKey(error), null);
   }
 });
@@ -37,7 +37,8 @@ test('coming back from the provider says what was confirmed, and where', () => {
   assert.deepEqual(readConfirmation('?confirmed=0&action=delete'), { action: 'delete', tab: 'danger', ok: false, message: 'toastNotConfirmed' });
   assert.equal(readConfirmation('?confirmed=canceled&action=email').message, 'toastConfirmCanceled');
   assert.equal(readConfirmation('?confirmed=expired').message, 'toastConfirmExpired');
-  for (const result of ['canceled', 'expired', 'other', 'constructor']) {
+  assert.equal(readConfirmation('?confirmed=limited&action=email').message, 'toastTooManyAttempts');
+  for (const result of ['canceled', 'expired', 'limited', 'other', 'constructor']) {
     const { ok, message } = readConfirmation(`?confirmed=${result}&action=email`);
     assert.equal(ok, false);
     for (const locale of ['es', 'en']) assert.ok(messages(locale)[message], `${locale} ${message}`);
@@ -79,6 +80,21 @@ test('signing in again after the session ends is explained in both languages', (
     assert.ok(all.SettingsPage.toastEmailSame);
     assert.ok(all.SettingsPage.toastSessionExpired);
   }
+});
+
+test('the page to sign in says why the server sent the person there', () => {
+  assert.equal(loginNoticeKey('?error=session_expired'), 'sessionExpired');
+  assert.equal(loginNoticeKey('?error=too_many_attempts'), 'tooManyProviderAttempts');
+  for (const search of ['', '?error=oauth_failed', '?error=constructor']) assert.equal(loginNoticeKey(search), null);
+});
+
+test('too many passwords of a link are explained in both languages', () => {
+  for (const locale of ['es', 'en']) {
+    const { Auth } = JSON.parse(readFileSync(new URL(`../messages/${locale}.json`, import.meta.url), 'utf8'));
+    for (const text of [Auth.Login.sessionExpired, Auth.Login.tooManyProviderAttempts, Auth.Password.errorTooManyAttempts]) assert.ok(text);
+  }
+  assert.equal(isTooManyAttempts({ statusCode: 429 }), true);
+  for (const error of [null, new Error('x'), { statusCode: 403 }]) assert.equal(isTooManyAttempts(error), false);
 });
 
 test('the settings say the same things in both languages', () => {

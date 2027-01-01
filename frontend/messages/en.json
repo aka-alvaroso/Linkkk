@@ -240,6 +240,7 @@
       "pleaseRetry": "Please try the OAuth flow again"
     },
     "Login": {
+      "tooManyProviderAttempts": "Too many attempts. Wait 15 minutes and try again",
       "sessionExpired": "Your session has expired. Log in again to continue",
       "emailPlaceholder": "Email or username",
       "passwordPlaceholder": "Password",
@@ -288,6 +289,7 @@
       "errorInvalidLink": "Invalid link",
       "errorUnableToAccess": "Unable to access the link",
       "errorIncorrectPassword": "Incorrect password",
+      "errorTooManyAttempts": "Too many attempts from this connection or with this link. It does not mean that the password is wrong: wait a while and try again.",
       "errorGeneric": "An error occurred. Please try again.",
       "poweredBy": "Powered by"
     },

@@ -1,4 +1,5 @@
 import type { User } from "@/app/stores/authStore";
+import type { HttpError } from "@/app/utils/errors";
 
 /** How long the server takes a confirmation with Google or GitHub for good */
 export const CONFIRMATION_MS = 5 * 60 * 1000;
@@ -11,6 +12,7 @@ const RESULTS: Record<string, string> = {
   "1": "toastConfirmed",
   canceled: "toastConfirmCanceled",
   expired: "toastConfirmExpired",
+  limited: "toastTooManyAttempts",
 };
 
 /** What the server says in the address when coming back from Google or GitHub */
@@ -56,10 +58,24 @@ const KEYS: Record<string, string> = {
   EMAIL_EXISTS: "toastEmailTaken",
 };
 
+export const isTooManyAttempts = (error: unknown): boolean =>
+  ((error ?? {}) as Partial<HttpError>).statusCode === 429;
+
+const LOGIN_NOTICES = {
+  session_expired: "sessionExpired",
+  too_many_attempts: "tooManyProviderAttempts",
+} as const;
+
+/** Message of the page to sign in, when the server is who sends the person there */
+export const loginNoticeKey = (search: string) => {
+  const error = new URLSearchParams(search).get("error") ?? "";
+  return Object.hasOwn(LOGIN_NOTICES, error) ? LOGIN_NOTICES[error as keyof typeof LOGIN_NOTICES] : null;
+};
+
 /** Message of SettingsPage for what the server answers, if it has one of its own */
 export const accountErrorKey = (error: unknown): string | null => {
-  const { status, code } = (error ?? {}) as { status?: number; code?: string };
-  if (status === 429) return "toastTooManyAttempts";
+  if (isTooManyAttempts(error)) return "toastTooManyAttempts";
+  const { code } = (error ?? {}) as Partial<HttpError>;
   return (code && KEYS[code]) || null;
 };
 
