@@ -117,6 +117,37 @@ describe('Notifications by number of visits', () => {
       expect(await notified(link, ['click', 'click'])).toEqual([false, true]);
     });
 
+    it.each([
+      ['one visit before', 99, 80, [false, true, false]],
+      ['at the number', 100, 80, [true, false, false]],
+    ])('still goes off at an exact number the earlier scans had already passed: %s', async (_, clicks, scans, expected) => {
+      const link = await createLink(notifyWhen('equals', 100), clicks, scans);
+      await publish();
+      expect(await notified(link, ['click', 'click', 'click'])).toEqual(expected);
+    });
+
+    it.each([
+      ['not reached yet', 60, 39, true],
+      ['reached right now', 60, 40, true],
+      ['passed by one', 60, 41, false],
+      ['passed by the clicks too', 101, 0, true],
+    ])('an exact number %s', async (_, clicks, scans, expected) => {
+      const link = await createLink(notifyWhen('equals', 100), clicks, scans);
+      await publish();
+      expect(await countsScans(link)).toBe(expected);
+    });
+
+    it('the rules that already existed add the scans unless they are marked', async () => {
+      const link = await createTestLink(owner.id);
+      // Without naming the column, as the rules saved before it existed
+      const [{ countsScans: byDefault }] = await prisma.$queryRaw`
+        INSERT INTO "LinkRule" ("linkId", "actionType", "updatedAt")
+        VALUES (${link.id}, 'block_access', now())
+        RETURNING "countsScans"`;
+      expect(byDefault).toBe(true);
+      expect(MIGRATION).toMatch(/ADD COLUMN "countsScans" BOOLEAN NOT NULL DEFAULT true;/);
+    });
+
     it('does the same when the link also has a limit', async () => {
       const limit = {
         priority: 9,

@@ -82,7 +82,10 @@ it("adds to the main address", async () => {
   expect(await resolve("{{longUrl}}?ref={{shortUrl}}", "https://example.com/a")).toBe("https://example.com/a?ref=abc123");
 });
 
-describe.each(["{{shortUrl}}", "{{other}}", "{{longurl}}", "https://example.com/{{other}}", "https://example.com/{{}}"])(
+describe.each(["{{shortUrl}}", "{{other}}", "{{longurl}}", "https://example.com/{{other}}", "https://example.com/{{}}",
+  "{{{longUrl}}}", "https://example.com/{{{longUrl}}}", "https://example.com/?to={{{shortUrl}}}", "https://example.com/{{constructor}}",
+  "https://{{longUrl}}/x", "https://{{longUrl}}", "http://user@{{longUrl}}",
+])(
   "a rule that leads to %s",
   (url) => {
     it("leads nowhere", async () => {
@@ -95,7 +98,7 @@ describe.each(["{{shortUrl}}", "{{other}}", "{{longurl}}", "https://example.com/
   }
 );
 
-it.each(["{{longUrl}}", "{{longUrl}}?a=1", "https://example.com/?to={{longUrl}}&id={{shortUrl}}", "https://example.com/?utm_content=a"])(
+it.each(["{{longUrl}}", "{{longUrl}}?a=1", "{{longUrl}}{{shortUrl}}", "https://{{shortUrl}}.example.com/", "https://example.com/{longUrl}", "https://example.com/?to={{longUrl}}&id={{shortUrl}}", "https://example.com/?utm_content=a"])(
   "%s can be saved",
   (url) => {
     expect(redirectActionSchema.safeParse({ type: "redirect", settings: { url } }).success).toBe(true);

@@ -31,6 +31,7 @@ import { LinkRule as LinkRuleType, RuleCondition, UpdateRuleDTO, RedirectSetting
 import { useAuth } from '@/app/hooks';
 import { PLAN_LIMITS } from '@/app/constants/limits';
 import { useTranslations } from 'next-intl';
+import { ruleErrorKey } from '@/app/utils/ruleErrors';
 
 interface RulesManagerProps {
   shortUrl: string;
@@ -263,6 +264,7 @@ export function RulesManager({ shortUrl, onRulesChange }: RulesManagerProps) {
     // What is on screen, with each entry swapped for the server's version as it is saved
     const working = [...localRules];
     let started = false;
+    let sending = 0;
     const markSaved = (index: number, savedId: number) => {
       const saved = readSavedRules().find(r => r.id === savedId);
       if (!saved) return;
@@ -310,6 +312,7 @@ export function RulesManager({ shortUrl, onRulesChange }: RulesManagerProps) {
       // Update all modified rules
       for (let i = 0; i < localRules.length; i++) {
         const localRule = localRules[i];
+        sending = i + 1;
         const originalRule = originalRules.find(r => r.id === localRule.id);
         if (!originalRule) {
           // New rule (created locally)
@@ -378,6 +381,12 @@ export function RulesManager({ shortUrl, onRulesChange }: RulesManagerProps) {
         // and a retry only sends what is still pending.
         setOriginalRules(readSavedRules());
         setLocalRules(working);
+      }
+      const reason = ruleErrorKey(err);
+      if (reason) {
+        const message = t('errorRulePrefix', { ruleNumber: sending, error: t(reason) });
+        useLinkRulesStore.getState().setError(message);
+        throw new Error(message);
       }
       throw err;
     }

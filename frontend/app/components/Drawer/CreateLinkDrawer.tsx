@@ -14,6 +14,7 @@ import { useAuth } from '@/app/hooks';
 import { PLAN_LIMITS } from '@/app/constants/limits';
 import AnimatedText, { AnimatedTextRef } from '../ui/AnimatedText';
 import { useTranslations } from 'next-intl';
+import { ruleErrorKey } from '@/app/utils/ruleErrors';
 import { domainService, CustomDomain } from '@/app/services/api/domainService';
 import SelectDropdown from '@/app/components/ui/Select/SelectDropdown';
 import { useTagStore } from '@/app/stores/tagStore';
@@ -28,6 +29,7 @@ interface CreateLinkDrawerProps {
 
 export default function CreateLinkDrawer({ open, onClose, onSuccess }: CreateLinkDrawerProps) {
     const t = useTranslations('CreateLinkDrawer');
+    const tRules = useTranslations('RulesManager');
     const { createLink } = useLinks();
     const { createRule } = useLinkRules();
     const { isAuthenticated, isGuest, user } = useAuth();
@@ -161,7 +163,7 @@ export default function CreateLinkDrawer({ open, onClose, onSuccess }: CreateLin
 
             // Create rules if any exist
             if (localRules.length > 0) {
-                for (const rule of localRules) {
+                for (const [index, rule] of localRules.entries()) {
                     try {
                         await createRule(response.data.shortUrl, {
                             priority: rule.priority,
@@ -181,9 +183,12 @@ export default function CreateLinkDrawer({ open, onClose, onSuccess }: CreateLin
                         });
                     } catch (err) {
                         console.error('Error creating rule:', err);
+                        const reason = ruleErrorKey(err);
                         toast.error(t('toastRulesFailed'), {
                             showIcon: false,
-                            description: t('toastRulesFailedDesc'),
+                            description: reason
+                                ? tRules('errorRulePrefix', { ruleNumber: index + 1, error: tRules(reason) })
+                                : t('toastRulesFailedDesc'),
                         });
                     }
                 }
@@ -247,7 +252,7 @@ export default function CreateLinkDrawer({ open, onClose, onSuccess }: CreateLin
 
         setLoading(false);
         setShowStatusBar("none");
-    }, [createLink, createRule, newLink.longUrl, newLink.status, localRules, onClose, toast, selectedGroupId, selectedTagIds, assignTagsToLink, tags, updateLinkInStore]);
+    }, [tRules, createLink, createRule, newLink.longUrl, newLink.status, localRules, onClose, toast, selectedGroupId, selectedTagIds, assignTagsToLink, tags, updateLinkInStore]);
 
     // Handle adding a new rule
     const handleAddRule = () => {

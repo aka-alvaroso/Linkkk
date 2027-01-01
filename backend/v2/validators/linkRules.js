@@ -221,15 +221,20 @@ const ruleConditionSchema = z.discriminatedUnion("field", [
 
 // Redirect action settings
 // {{longUrl}} and {{shortUrl}} are filled in on each visit. Checked with sample
-// values, so a rule that could never lead anywhere ({{shortUrl}} alone, or an
-// unknown variable) can't be saved.
+// values, read and written like replaceVariables() in linkRulesEngine.js, so a rule
+// that could never lead anywhere ({{shortUrl}} alone, or https://{{longUrl}}) can't
+// be saved.
+const VARIABLE = /\{\{(.*?)\}\}/g;
+const SAMPLES = new Map([["longUrl", "https://example.com/"], ["shortUrl", "abc123"]]);
 const withSampleValues = (url) =>
-  url.replaceAll("{{longUrl}}", "https://example.com").replaceAll("{{shortUrl}}", "abc123");
+  url.replace(VARIABLE, (_variable, name, position) =>
+    name === "longUrl" && position === 0 ? SAMPLES.get(name) : encodeURIComponent(SAMPLES.get(name))
+  );
 
 const redirectSettingsSchema = z.object({
   url: z
     .string()
-    .refine((url) => !/\{\{.*?\}\}/.test(withSampleValues(url)), {
+    .refine((url) => [...url.matchAll(VARIABLE)].every(([, name]) => SAMPLES.has(name)), {
       message: "Only {{longUrl}} and {{shortUrl}} can be used as variables",
     })
     .refine(

@@ -2,7 +2,8 @@
 ALTER TABLE "LinkRule" ADD COLUMN "countsScans" BOOLEAN NOT NULL DEFAULT true;
 
 -- Rules that only notify and whose number is already behind just because of the
--- earlier scans keep counting clicks, so that they don't go off all at once.
+-- earlier scans keep counting clicks, so that they don't go off all at once nor
+-- miss the exact number they wait for.
 UPDATE "LinkRule" r
 SET "countsScans" = false
 FROM "Link" l
@@ -17,6 +18,9 @@ WHERE l."id" = r."linkId"
       AND CASE WHEN jsonb_typeof(c."value") = 'number' THEN
         CASE c."operator"
           WHEN 'greater_than' THEN
+            l."accessCount" <= (c."value")::numeric
+            AND l."accessCount"::bigint + l."scanCount" > (c."value")::numeric
+          WHEN 'equals' THEN
             l."accessCount" <= (c."value")::numeric
             AND l."accessCount"::bigint + l."scanCount" > (c."value")::numeric
           WHEN 'less_than' THEN
