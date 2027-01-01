@@ -60,6 +60,9 @@ export default function PrivacyPolicy() {
                             Estos datos son estrictamente necesarios para proporcionar las analíticas avanzadas y las reglas de redirección, que son la funcionalidad principal del servicio.
                             Las direcciones IP se muestran de forma anonimizada (último octeto enmascarado) a los creadores de los enlaces en el panel de analíticas.
                         </p>
+                        <p className="text-sm mt-3 italic text-dark/70">
+                            Cuando una regla del enlace impide el acceso, guardamos un registro reducido del intento: fecha, país, dirección IP recortada, nombre del navegador, si se llegó por QR o por enlace, indicios de VPN o de tráfico automatizado y el motivo del bloqueo. Solo lo ve el creador del enlace. Se elimina a los 30 días en las cuentas gratuitas, junto con el enlace en los de invitados, y se conserva mientras exista el enlace en las cuentas PRO.
+                        </p>
                     </li>
                 </ul>
 
@@ -235,6 +238,9 @@ export default function PrivacyPolicy() {
                     <p className="text-sm mt-3 italic text-dark/70">
                         These data are strictly necessary to provide advanced analytics and redirection rules, which are the core functionality of the service.
                         IP addresses are shown in anonymized form (last octet masked) to link creators in the analytics panel.
+                    </p>
+                    <p className="text-sm mt-3 italic text-dark/70">
+                        When a link rule prevents access, we keep a reduced record of the attempt: date, country, shortened IP address, browser name, whether it came from a QR code or a link, signs of VPN or automated traffic, and the reason for the block. Only the creator of the link can see it. It is deleted after 30 days for free accounts, together with the link for guest links, and kept for as long as the link exists for PRO accounts.
                     </p>
                 </li>
             </ul>
