@@ -27,7 +27,7 @@ import { userService } from "@/app/services/api/userService";
 import { useTranslations } from 'next-intl';
 import CancelSubscriptionModal from "@/app/components/Modal/CancelSubscriptionModal";
 import { HttpError } from "@/app/utils/errors";
-import { accountErrorKey, needsProvider, readConfirmation, CONFIRMATION_MS, type OwnerAction } from "@/app/utils/accountOwner";
+import { accountErrorKey, keepEmail, needsProvider, readConfirmation, takeEmail, CONFIRMATION_MS, type OwnerAction } from "@/app/utils/accountOwner";
 import OwnerCheck from "@/app/components/Settings/OwnerCheck";
 import LanguageSwitcher from "@/app/components/ui/LanguageSwitcher/LanguageSwitcher";
 import CustomDomains from "@/app/components/CustomDomains/CustomDomains";
@@ -126,13 +126,25 @@ export default function SettingsPage() {
     if (!result) return;
     window.history.replaceState(null, "", window.location.pathname);
 
+    // The session ended meanwhile: RouteGuard is already going to sign in
+    if (!user) {
+      toast.error(t('toastSessionExpired'));
+      return;
+    }
     if (result.tab) setActiveTab(result.tab);
     if (result.ok) {
       setConfirmed(result.action);
-      toast.success(t('toastConfirmed'));
+      toast.success(t(result.message));
     } else {
-      toast.error(t('toastNotConfirmed'));
+      toast.error(t(result.message));
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on arrival
+  }, []);
+
+  // The email that was being written before leaving, however the person comes back
+  useEffect(() => {
+    const kept = user && takeEmail(sessionStorage, user.id);
+    if (kept) setEmail(kept);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on arrival
   }, []);
 
@@ -143,6 +155,7 @@ export default function SettingsPage() {
   }, [confirmed]);
 
   const handleConfirm = (action: OwnerAction) => {
+    if (user && email.trim() && email.trim() !== user.email) keepEmail(sessionStorage, user.id, email.trim());
     window.location.href = `${API_BASE_URL}/auth/oauth/confirm?action=${action}`;
   };
 
@@ -192,6 +205,11 @@ export default function SettingsPage() {
   const handleUpdateEmail = async () => {
     if (!email.trim()) {
       toast.error(t('toastEmailEmpty'));
+      return;
+    }
+    // Nothing to change: it neither says it did nor spends the confirmation
+    if (email.trim() === user?.email) {
+      toast.info(t('toastEmailSame'));
       return;
     }
     if (!canContinue("email", emailPassword)) return;

@@ -1,7 +1,7 @@
 "use client"
 import RouteGuard from "../../components/RouteGuard/RouteGuard";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useAuth } from "@/app/hooks";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/app/hooks/useToast";
@@ -22,6 +22,14 @@ export default function Login() {
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [showPassword, setShowPassword] = useState(false);
+
+    // Sent here by the server because the session had ended (GET /auth/oauth/confirm)
+    useEffect(() => {
+        if (new URLSearchParams(window.location.search).get('error') !== 'session_expired') return;
+        window.history.replaceState(null, '', window.location.pathname);
+        toast.info(tLogin('sessionExpired'));
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on arrival
+    }, []);
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();

@@ -60,7 +60,7 @@ const read = (req, { cookie, audience }) => {
  * @returns {string} state to send to the provider
  */
 const startConfirmation = (res, user, action) => {
-  const state = crypto.randomBytes(32).toString("hex");
+  const state = `confirm.${action}.${crypto.randomBytes(32).toString("hex")}`;
   res.cookie(START.cookie, sign({ id: user.id, action, state }, START, START_MS), {
     ...startOptions,
     maxAge: START_MS,
@@ -69,7 +69,18 @@ const startConfirmation = (res, user, action) => {
 };
 
 /**
- * The confirmation this browser is coming back from, if it is not signing in.
+ * Whether the browser comes back from confirming and not from signing in. Only the
+ * address says it, which proves nothing: it just decides the page to go back to.
+ * @returns {{ action?: string } | null}
+ */
+const returnedConfirmation = (req) => {
+  const [, asked] = /^confirm\.([^.]*)\./.exec(String(req.query.state)) || [];
+  if (asked === undefined) return null;
+  return { action: ACTIONS.find((action) => action === asked) };
+};
+
+/**
+ * The confirmation this browser left for, if it still serves.
  * @returns {{ id: number, action: string } | null}
  */
 const startedConfirmation = (req) => {
@@ -153,6 +164,7 @@ const checkOwner = async (req, actions) => {
 module.exports = {
   ACTIONS,
   startConfirmation,
+  returnedConfirmation,
   startedConfirmation,
   finishConfirmation,
   forgetStart,

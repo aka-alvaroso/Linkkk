@@ -175,3 +175,36 @@ describe('POST /subscription/cancel', () => {
     expect(update).not.toHaveBeenCalled();
   });
 });
+
+describe('DELETE /user', () => {
+  const removeAccount = () =>
+    request(app).delete('/user').set('Cookie', `token=${token}`).send({ currentPassword: 'Test123!' });
+  let stop;
+
+  beforeEach(async () => {
+    stop = jest.fn().mockResolvedValue({ status: 'canceled' });
+    mockSubscriptions.cancel = stop;
+    await setUp(billed());
+  });
+
+  it('stops the billing with a time limit', async () => {
+    const { stripeSubscriptionId } = await saved();
+    expect((await removeAccount()).status).toBe(200);
+    expect(stop).toHaveBeenCalledWith(
+      stripeSubscriptionId,
+      { invoice_now: false, prorate: false },
+      { timeout: 10000, maxNetworkRetries: 1 }
+    );
+  });
+
+  it('deletes it if Stripe does not know the subscription', async () => {
+    stop.mockRejectedValue(missing());
+    expect((await removeAccount()).status).toBe(200);
+  });
+
+  it('changes nothing if Stripe does not answer', async () => {
+    stop.mockRejectedValue(Object.assign(new Error('timeout'), { type: 'StripeConnectionError' }));
+    expect((await removeAccount()).status).toBe(500);
+    await expectNothingChanged();
+  });
+});

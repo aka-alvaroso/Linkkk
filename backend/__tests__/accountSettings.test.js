@@ -167,6 +167,23 @@ describe('Accounts with a password', () => {
     expect(mockCancel).toHaveBeenCalledWith(`sub_${user.id}`);
   });
 
+  it('does not delete the account if the billing could not be stopped', async () => {
+    const { user, token, password } = await withPassword();
+    await prisma.subscription.create({
+      data: { userId: user.id, status: 'ACTIVE', stripeCustomerId: `cus_${user.id}`, stripeSubscriptionId: `sub_${user.id}` },
+    });
+    const link = await createTestLink(user.id);
+    mockCancel.mockRejectedValueOnce(new Error('Stripe is down'));
+    expect((await remove(token, { currentPassword: password })).status).toBe(500);
+    expect(await stored(user.id)).not.toBeNull();
+    expect(await prisma.link.findUnique({ where: { id: link.id } })).not.toBeNull();
+    expect(await alive(token)).toBe(true);
+
+    // And it can be tried again
+    expect((await remove(token, { currentPassword: password })).status).toBe(200);
+    expect(await stored(user.id)).toBeNull();
+  });
+
   it('the name, or the email left as it was, need nothing', async () => {
     const { user, token } = await withPassword();
     const res = await put(token, { username: `test_n_${unique()}`.slice(0, 25), email: user.email });
@@ -399,6 +416,66 @@ describe('Accounts without a password', () => {
     expect(await alive(proof)).toBe(false);
   });
 
+  it('leaves for ten minutes with a cookie that comes back from another site', async () => {
+    const { res } = await startConfirming((await withProvider()).token, 'google');
+    const cookie = res.headers['set-cookie'].find((value) => value.startsWith('oauth_confirm='));
+    expect(cookie).toMatch(/Max-Age=600;/);
+    expect(cookie).toMatch(/HttpOnly/);
+    expect(cookie).toMatch(/SameSite=Lax/);
+  });
+
+  describe.each(['google', 'github'])('coming back from %s without confirming', (provider) => {
+    const back = (query, cookie = 'x=1') =>
+      request(app).get(`/auth/callback/${provider}?${query}`).set(visitor()).set('Cookie', cookie);
+    const expectSettings = (res, result) => {
+      expect(res.headers.location).toBe(`${SETTINGS}?confirmed=${result}&action=email`);
+      expect(extractCookie(res.headers['set-cookie'], 'account_confirmation')).toBeFalsy();
+    };
+    let start;
+    beforeEach(async () => {
+      const account = await withProvider(provider);
+      start = { ...(await startConfirming(account.token, provider, 'email')), account };
+    });
+
+    it('says that it was canceled', async () => {
+      expectSettings(await back(`error=access_denied&state=${start.state}`, start.cookie), 'canceled');
+    });
+
+    it('goes back to the settings when the provider fails', async () => {
+      jest.spyOn(logger, 'error').mockImplementation(() => {});
+      expectSettings(await back(`error=server_error&state=${start.state}`, start.cookie), '0');
+      providers[provider].exchangeCodeForToken.mockRejectedValueOnce(new Error('down'));
+      expectSettings(await back(`code=c&state=${start.state}`, start.cookie), '0');
+    });
+
+    it('says that it no longer serves after ten minutes', async () => {
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 11 * 60 * 1000);
+      expectSettings(await back(`code=c&state=${start.state}`, start.cookie), 'expired');
+      clock.mockRestore();
+      // The browser has already forgotten the cookie
+      expectSettings(await back(`code=c&state=${start.state}`), 'expired');
+    });
+
+    it('with two tabs, the older one says it and the newer one still serves', async () => {
+      const newer = await startConfirming(start.account.token, provider, 'email');
+      const older = await back(`code=c&state=${start.state}`, newer.cookie);
+      expectSettings(older, 'expired');
+      expect(older.headers['set-cookie']?.some((value) => value.startsWith('oauth_confirm='))).toBeFalsy();
+      const good = await comeBack(provider, start.account.user.oauthId, newer);
+      expect(good.headers.location).toBe(`${SETTINGS}?confirmed=1&action=email`);
+    });
+
+    it('signing in goes on ending in its own page', async () => {
+      const res = await back(`code=c&state=${'a'.repeat(64)}`, start.cookie);
+      expect(res.headers.location).toBe(`${config.frontend.url}/auth/login?error=oauth_failed`);
+    });
+
+    it('an invented action is not repeated in the address', async () => {
+      const res = await back(`code=c&state=confirm.nothing%26x%3D1.${'a'.repeat(64)}`);
+      expect(res.headers.location).toBe(`${SETTINGS}?confirmed=expired`);
+    });
+  });
+
   it('coming back with another state does not confirm', async () => {
     const account = await withProvider();
     const start = await startConfirming(account.token, 'google');
@@ -414,10 +491,16 @@ describe('Accounts without a password', () => {
     expect(back.headers.location).toBe(`${SETTINGS}?confirmed=0&action=delete`);
   });
 
-  it('a guest has nothing to confirm', async () => {
+  it('without a session goes to sign in, and the page knows why', async () => {
+    const { user } = await withProvider();
+    const closed = session(user.id, { iat: Math.floor(Date.now() / 1000) - 60 });
+    await prisma.user.update({ where: { id: user.id }, data: { passwordChangedAt: new Date() } });
     const { cookies: guest } = await createGuestSession();
-    const res = await request(app).get('/auth/oauth/confirm').set(visitor()).set('Cookie', guest);
-    expect(res.status).toBe(401);
+    for (const cookie of ['x=1', `token=${closed}`, 'token=x', guest]) {
+      const res = await request(app).get('/auth/oauth/confirm?action=email').set(visitor()).set('Cookie', cookie);
+      expect(res.headers.location).toBe(`${config.frontend.url}/auth/login?error=session_expired`);
+      expect(extractCookie(res.headers['set-cookie'], 'oauth_confirm')).toBeFalsy();
+    }
   });
 
   it('an account without a provider goes back to the settings', async () => {
@@ -428,7 +511,13 @@ describe('Accounts without a password', () => {
 
   it('still can set a password with the recovery link', async () => {
     const { user } = await withProvider();
-    const token = await resetLink(user.id);
+    await request(app).post('/auth/forgot-password').set(visitor()).send({ email: user.email }).expect(200);
+    for (let i = 0; i < 100 && !email.sendPasswordResetEmail.mock.calls.length; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    const [{ toEmail, resetUrl }] = email.sendPasswordResetEmail.mock.calls[0];
+    expect(toEmail).toBe(user.email);
+    const token = new URL(resetUrl).searchParams.get('token');
     await request(app).post('/auth/reset-password').set(visitor()).send({ token, password: NEW_PASSWORD }).expect(200);
     expect((await stored(user.id)).password).not.toBeNull();
   });

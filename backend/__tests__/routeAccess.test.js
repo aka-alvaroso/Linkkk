@@ -24,6 +24,7 @@ const PUBLIC = {
   'GET /auth/callback/google': 'sign in',
   'GET /auth/oauth/github': 'sign in',
   'GET /auth/callback/github': 'sign in',
+  'GET /auth/oauth/confirm': 'without a session it only sends to sign in',
   'POST /auth/link-oauth': 'sign in, asks for the password',
   'POST /subscription/webhook': 'Stripe, checked by its signature',
   'GET /internal/check-domain': 'Caddy, only from this machine',
