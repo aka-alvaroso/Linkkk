@@ -207,49 +207,49 @@ describe('Subscription Downgrade - Comprehensive Tests', () => {
     it('keeps links, rules and conditions, trims old accesses and updates the plan', async () => {
       const { proUser, token } = await createProUser('test_pro_complete');
 
-      // 60 links (10 over the limit), each with 5 rules (2 over) of 4 conditions (2 over)
-      for (let i = 0; i < 60; i++) {
-        const link = await prisma.link.create({
-          data: {
-            userId: proUser.id,
-            shortUrl: `complete${i}`,
-            longUrl: `https://example.com/${i}`,
-            createdAt: new Date(Date.now() - (60 - i) * 60 * 1000),
-          },
-        });
+      // 60 links (10 over the limit), each with 5 rules (2 over) of 4 conditions
+      // (2 over), 3 old (>30 days) and 3 recent accesses. Inserted in blocks: one
+      // by one they are some 1900 round trips to the database, which alone used
+      // up the time of the test.
+      const links = await prisma.link.createManyAndReturn({
+        data: Array.from({ length: 60 }, (_, i) => ({
+          userId: proUser.id,
+          shortUrl: `complete${i}`,
+          longUrl: `https://example.com/${i}`,
+          createdAt: new Date(Date.now() - (60 - i) * 60 * 1000),
+        })),
+      });
 
-        for (let j = 0; j < 5; j++) {
-          const rule = await prisma.linkRule.create({
-            data: {
-              linkId: link.id,
-              priority: j,
-              actionType: 'redirect',
-              actionSettings: { url: `https://example.com/${i}/${j}` },
-            },
-          });
+      const rules = await prisma.linkRule.createManyAndReturn({
+        data: links.flatMap((link) =>
+          Array.from({ length: 5 }, (_, j) => ({
+            linkId: link.id,
+            priority: j,
+            actionType: 'redirect',
+            actionSettings: { url: `https://example.com/${link.id}/${j}` },
+          }))
+        ),
+      });
 
-          for (let k = 0; k < 4; k++) {
-            await prisma.ruleCondition.create({
-              data: { ruleId: rule.id, field: 'country', operator: 'in', value: ['US'] },
-            });
-          }
-        }
+      await prisma.ruleCondition.createMany({
+        data: rules.flatMap((rule) =>
+          Array.from({ length: 4 }, () => ({ ruleId: rule.id, field: 'country', operator: 'in', value: ['US'] }))
+        ),
+      });
 
-        // 3 old (>30 days) and 3 recent accesses per link
-        for (const daysAgo of [40, 40, 40, 10, 10, 10]) {
-          await prisma.access.create({
-            data: {
-              linkId: link.id,
-              userAgent: 'test-agent',
-              ip: '1.1.1.1',
-              country: 'US',
-              isVPN: false,
-              isBot: false,
-              createdAt: new Date(Date.now() - daysAgo * DAY),
-            },
-          });
-        }
-      }
+      await prisma.access.createMany({
+        data: links.flatMap((link) =>
+          [40, 40, 40, 10, 10, 10].map((daysAgo) => ({
+            linkId: link.id,
+            userAgent: 'test-agent',
+            ip: '1.1.1.1',
+            country: 'US',
+            isVPN: false,
+            isBot: false,
+            createdAt: new Date(Date.now() - daysAgo * DAY),
+          }))
+        ),
+      });
 
       const res = await downgrade(token);
       expect(res.status).toBe(200);
