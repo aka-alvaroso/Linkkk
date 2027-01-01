@@ -8,6 +8,7 @@ git init -q; git config user.name prueba; git config user.email prueba@example.c
 M=backend/v2/prisma/migrations
 mkdir -p $M/1_vieja backend/v2/jobs src
 echo 'SELECT 1;' > $M/1_vieja/migration.sql; echo a > src/a.js; echo a > backend/v2/jobs/a.js
+echo 'require("node-cron")' > backend/v2/otra.js
 git add .; git commit -qm base; base=$(git rev-parse HEAD)
 failed=0
 
@@ -36,8 +37,15 @@ migracion 'carpeta con espacios y comillas' '2 "x" y' 'DROP TABLE x;'
 caso 'migración que es un enlace' label <<<"mkdir $M/2_f; h=\$(printf ../../x | git hash-object -w --stdin); git update-index --add --cacheinfo 120000,\$h,$M/2_f/migration.sql; git checkout -q -- $M/2_f"
 caso 'migración existente cambiada' never <<<"echo x >> $M/1_vieja/migration.sql"
 caso 'migración existente borrada' never <<<"rm -r $M/1_vieja"
+caso 'archivo nuevo en una migración existente' never <<<"echo x > $M/1_vieja/otro.sql"
 caso 'migración existente movida' never <<<"git mv $M/1_vieja $M/0_vieja"
 caso 'tarea programada' label <<<'echo b > backend/v2/jobs/a.js'
+for f in backend/v2/utils/limits.js backend/v2/utils/limitsPro.js backend/v2/utils/limits/pro.js backend/v2.js backend/package.json frontend/package.json backend/jest.config.js; do
+  caso "$f" label <<<"mkdir -p \$(dirname $f); echo a > $f"
+done
+caso 'tarea programada en otra carpeta' label <<<"mkdir -p 'backend/v2/ñ'; echo 'require(\"node-cron\")' > 'backend/v2/ñ/x.js'"
+caso 'tarea programada que se borra' label <<<'rm backend/v2/otra.js'
+caso 'node-cron solo en una prueba' ok <<<'mkdir -p backend/__tests__; echo "node-cron" > backend/__tests__/x.js'
 caso 'flujo nuevo' label <<<'mkdir -p .github/workflows; echo a > .github/workflows/x.yml'
 caso 'pull_request_target' never <<<'mkdir -p .github/workflows; echo "on: pull_request_target" > .github/workflows/x.yml'
 for f in .gitleaks.toml .gitleaksignore .gitattributes src/.gitattributes; do caso "$f" label <<<"echo a > $f"; done

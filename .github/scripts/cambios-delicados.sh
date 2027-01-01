@@ -11,20 +11,32 @@ existing=() sensitive=()
 changes=$(mktemp)
 trap 'rm -f "$changes"' EXIT
 
+# Una tarea programada puede estar en cualquier carpeta, antes o después del cambio
+schedules() {
+  [[ $1 == backend/* && $1 != backend/__tests__/* ]] || return 1
+  git grep -qF node-cron "$BASE" -- ":(literal)$1" || git grep -qF node-cron "$HEAD" -- ":(literal)$1"
+}
+
 # -z: nombres tal cual, también con ñ, espacios o saltos de línea
 git diff -z --no-renames --name-status "$BASE" "$HEAD" > "$changes"
 while IFS= read -r -d '' status && IFS= read -r -d '' file; do
   case "$file" in
     "$MIGRATIONS" | "$MIGRATIONS"/*)
-      if [[ $status == A ]]; then sensitive+=("$file"); else existing+=("$file"); fi ;;
+      # Tampoco se añade nada dentro de la carpeta de una migración que ya existe
+      folder=${file#"$MIGRATIONS"/}
+      if [[ $status == A ]] && ! git cat-file -e "$BASE:$MIGRATIONS/${folder%%/*}" 2>/dev/null; then sensitive+=("$file")
+      else existing+=("$file"); fi ;;
     .github | .github/* | .gitleaks.toml | .gitleaksignore | .gitattributes | */.gitattributes) sensitive+=("$file") ;;
-    backend/v2/utils/limits.js | backend/v2/jobs | backend/v2/jobs/*) sensitive+=("$file") ;;
+    backend/package.json | frontend/package.json | backend/jest.config.js | backend/v2.js) sensitive+=("$file") ;;
+    backend/v2/utils/limits* | backend/v2/jobs | backend/v2/jobs/*) sensitive+=("$file") ;;
+    *) if schedules "$file"; then sensitive+=("$file"); fi ;;
   esac
 done < "$changes"
 
-# Esto no lo arregla una revisión: la base real ya las tiene aplicadas
+# Esto no lo arregla una revisión: alguna base puede tenerlas ya aplicadas
 if ((${#existing[@]})); then
-  echo 'No se puede cambiar ni borrar una migración que ya existe. Hay que crear otra:'
+  echo 'No se puede cambiar, ampliar ni borrar una migración que ya existe, aunque no se haya publicado.'
+  echo 'Para deshacerla, déjala y crea otra que la corrija:'
   printf '%q\n' "${existing[@]}"
   exit 1
 fi
@@ -37,7 +49,7 @@ if ((${#sensitive[@]} == 0)); then
   exit 0
 fi
 
-echo 'Cambios delicados (migraciones, límites, tareas programadas o la propia puerta):'
+echo 'Cambios delicados (migraciones, límites, tareas programadas, arranque, package.json o la propia puerta):'
 printf '%q\n' "${sensitive[@]}"
 if [[ ${ACTION:-} == labeled && ${LABEL:-} == delicado-revisado ]]; then
   echo 'Revisado: se acaba de poner la etiqueta delicado-revisado.'
