@@ -5,12 +5,14 @@
 require('./setup');
 const request = require('supertest');
 const Stripe = require('stripe');
-const { app, prisma, createTestUser, extractCookie } = require('./helpers');
+const jwt = require('jsonwebtoken');
+const { app, prisma, createTestUser, createTestLink, extractCookie } = require('./helpers');
 const { listRoutes, exampleUrl } = require('./listRoutes');
 const { startProductionServer } = require('./productionServer');
 
 const WEBHOOK = 'POST /subscription/webhook';
-const changing = listRoutes(app).routes.filter(({ method }) => !['GET', 'HEAD', 'OPTIONS'].includes(method));
+const testMode = listRoutes(app);
+const changing = testMode.routes.filter(({ method }) => !['GET', 'HEAD', 'OPTIONS'].includes(method));
 
 let server;
 let session;
@@ -37,6 +39,37 @@ afterAll(async () => {
 const createLink = () => request(server.url).post('/link').send({ longUrl: 'https://example.com' });
 const savedLinks = () => prisma.link.count({ where: { userId } });
 const cookies = () => [session, `csrfToken=${csrfToken}`];
+
+/** Addresses that change something and did not ask for the CSRF token */
+const openWithoutToken = async (cookie) => {
+  const open = [];
+  for (const { method, path, name } of changing) {
+    const req = request(server.url)[method.toLowerCase()](exampleUrl(path));
+    const res = await (cookie ? req.set('Cookie', cookie) : req);
+    if (res.status !== 403 || res.body.code !== 'CSRF_TOKEN_MISSING') open.push(name);
+  }
+  return open;
+};
+
+describe('The server of these tests', () => {
+  it('does not start the scheduled jobs', () => {
+    expect(server.log).toContain('Scheduled job not started: 0 3 * * *');
+    expect(server.log).toContain('Scheduled job not started: */30 * * * *');
+  });
+});
+
+describe('Addresses in production mode', () => {
+  const names = (routes) => routes.map(({ name }) => name).sort();
+
+  // routeAccess.test.js checks who can use each address, in test mode. An
+  // address that production had on its own would escape it.
+  it('are the ones of test mode, without the development shortcuts', () => {
+    const expected = testMode.routes.filter(({ path }) => !path.includes('/dev/'));
+    expect(names(server.api.routes)).toEqual(names(expected));
+    expect(server.api.mounts.sort()).toEqual([...testMode.mounts].sort());
+    expect(server.api.globals).toEqual(testMode.globals);
+  });
+});
 
 describe('CSRF in production mode', () => {
   it('gives the token in a cookie only sent by our own site over HTTPS', () => {
@@ -83,16 +116,75 @@ describe('CSRF in production mode', () => {
   });
 
   it('asks for the token in every address that changes something', async () => {
-    const open = [];
-    for (const { method, path, name } of changing) {
-      const res = await request(server.url)
-        [method.toLowerCase()](exampleUrl(path))
-        .set('Cookie', session);
-      if (res.status !== 403 || res.body.code !== 'CSRF_TOKEN_MISSING') open.push(name);
-    }
     expect(changing.length).toBeGreaterThan(30);
-    expect(open).toEqual([WEBHOOK]);
+    expect(await openWithoutToken(session)).toEqual([WEBHOOK]);
   }, 30000);
+
+  // Signing in and signing up change something too
+  it('asks it of whoever has not signed in', async () => {
+    expect(await openWithoutToken()).toEqual([WEBHOOK]);
+  }, 30000);
+
+  it('asks it of guests', async () => {
+    const { id } = await prisma.guestSession.create({ data: {} });
+    const token = jwt.sign({ guestSessionId: id }, process.env.V2_GUEST_SECRET_KEY, {
+      algorithm: 'HS256',
+      issuer: 'linkkk-api',
+      audience: 'linkkk-guests',
+    });
+    try {
+      // The server does take this guest session
+      const reading = await request(server.url).get('/link').set('Cookie', `guestToken=${token}`);
+      expect(reading.status).toBe(200);
+      expect(await openWithoutToken(`guestToken=${token}`)).toEqual([WEBHOOK]);
+    } finally {
+      await prisma.guestSession.delete({ where: { id } });
+    }
+  }, 30000);
+});
+
+// A request must do what its method says: a form or a link of another site
+// can send GET and POST, and must not turn them into something else
+describe('Method override', () => {
+  const HEADERS = ['X-HTTP-Method', 'X-HTTP-Method-Override', 'X-Method-Override'];
+  let owner;
+  let link;
+
+  beforeAll(async () => {
+    const name = `test_override_${Date.now()}`;
+    owner = await createTestUser(name, `${name}@example.com`);
+  });
+
+  // One each, so that a link lost in one case does not fail the next ones
+  beforeEach(async () => {
+    link = await createTestLink(owner.user.id);
+  });
+
+  afterAll(() => prisma.user.delete({ where: { id: owner.user.id } }));
+
+  const send = (method, verb, how) => {
+    const query = how === '_method in the address' ? `?_method=${verb}` : '';
+    const req = request(server.url)
+      [method](`/link/${link.shortUrl}${query}`)
+      .set('Cookie', [`token=${owner.token}`, `csrfToken=${csrfToken}`])
+      .set('X-CSRF-Token', csrfToken);
+    if (HEADERS.includes(how)) req.set(how, verb);
+    if (how === '_method in the body') return req.send({ _method: verb });
+    return req;
+  };
+
+  it.each([...HEADERS, '_method in the address', '_method in the body'])(
+    'is not accepted through %s',
+    async (how) => {
+      // There is nothing at POST /link/:shortUrl
+      expect((await send('post', 'DELETE', how)).status).toBe(404);
+      expect((await send('post', 'PUT', how)).status).toBe(404);
+      if (how !== '_method in the body') {
+        expect((await send('get', 'DELETE', how)).status).toBe(200);
+      }
+      expect(await prisma.link.findUnique({ where: { id: link.id } })).toEqual(link);
+    }
+  );
 });
 
 describe('Stripe webhook in production mode', () => {
