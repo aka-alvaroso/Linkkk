@@ -82,9 +82,8 @@ const syncExpiredSubscriptions = async () => {
         );
 
         const stripeStatus = stripeSubscription.status;
-        const stripePeriodEnd = new Date(
-          stripeSubscription.current_period_end * 1000
-        );
+        const stripePeriodEnd =
+          stripeService.getPeriodEnd(stripeSubscription) || subscription.currentPeriodEnd;
 
         logger.info("[SYNC] Retrieved subscription from Stripe", {
           userId: subscription.userId,
@@ -243,51 +242,31 @@ const retryFailedEvents = async () => {
           attempts: event.attempts,
         });
 
-        // Update status to PROCESSING
-        await prisma.stripeEvent.update({
-          where: { id: event.id },
-          data: {
-            status: "PROCESSING",
-            attempts: event.attempts + 1,
-            lastAttemptAt: new Date(),
-          },
-        });
+        // The webhook and this job can coincide on the same event
+        const { processSavedEvent } = require("../controllers/subscription");
+        if ((await processSavedEvent(event.payload)) !== "done") continue;
 
-        // Process the event using the existing webhook handlers
-        const { processWebhookEvent } = require("../controllers/subscription");
-        await processWebhookEvent(event.payload);
-
-        // Mark as processed
-        await prisma.stripeEvent.update({
-          where: { id: event.id },
-          data: {
-            status: "PROCESSED",
-            processedAt: new Date(),
-            error: null,
-          },
-        });
-
+        retriedCount++;
         successCount++;
         logger.info("[SYNC] Event retry succeeded", {
           eventId: event.stripeEventId,
           attempts: event.attempts + 1,
         });
       } catch (error) {
+        retriedCount++;
         failedCount++;
 
-        // Check if we've hit max attempts
+        // Stop retrying here after too many attempts. Stripe can still resend it.
         const newAttempts = event.attempts + 1;
         const newStatus =
           newAttempts >= MAX_ATTEMPTS ? "DEAD_LETTER" : "FAILED";
 
-        await prisma.stripeEvent.update({
-          where: { id: event.id },
-          data: {
-            status: newStatus,
-            error: error.message,
-            lastAttemptAt: new Date(),
-          },
-        });
+        if (newStatus === "DEAD_LETTER") {
+          await prisma.stripeEvent.updateMany({
+            where: { id: event.id, status: "FAILED" },
+            data: { status: newStatus },
+          });
+        }
 
         logger.error("[SYNC] Event retry failed", {
           eventId: event.stripeEventId,
@@ -296,8 +275,6 @@ const retryFailedEvents = async () => {
           error: error.message,
         });
       }
-
-      retriedCount++;
     }
 
     logger.info("[SYNC] Failed events retry completed", {
