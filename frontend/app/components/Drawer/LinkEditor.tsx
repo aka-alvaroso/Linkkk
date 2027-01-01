@@ -273,7 +273,10 @@ export default function LinkEditor({ open, onClose, link, variant = 'drawer', on
             }
 
             if (hasRulesChanges && saveRulesRef.current) await saveRulesRef.current();
-            if (hasQRChanges && saveQRRef.current) await saveQRRef.current();
+            if (hasQRChanges && saveQRRef.current) {
+                await saveQRRef.current();
+                await fetchQRConfig();
+            }
             if (hasMetadataChanges && saveMetadataRef.current) await saveMetadataRef.current();
 
             toast.success(t('toastUpdateSuccess'));
@@ -289,7 +292,7 @@ export default function LinkEditor({ open, onClose, link, variant = 'drawer', on
             setSaveError(errorMessage);
             setShowStatusBar("confirm");
         }
-    }, [link, newLink, utmDirty, utmRows, updateLink, fetchLinks, onClose, isPage, onSaved, hasRulesChanges, hasQRChanges, hasMetadataChanges, toast, t]);
+    }, [link, newLink, utmDirty, utmRows, updateLink, fetchLinks, onClose, isPage, onSaved, hasRulesChanges, hasQRChanges, hasMetadataChanges, fetchQRConfig, toast, t]);
 
     useEffect(() => {
         if (!open) return;

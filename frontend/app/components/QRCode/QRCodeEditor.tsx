@@ -13,69 +13,7 @@ import { DEFAULT_QR_CONFIG } from '@/app/types/qr';
 import { useToast } from '@/app/hooks/useToast';
 import { useTranslations } from 'next-intl';
 import { qrService } from '@/app/services/api/qrService';
-
-function extractCloudinaryPublicId(url: string): string | null {
-  if (!url || !url.includes('res.cloudinary.com')) {
-    return null;
-  }
-
-  try {
-    const urlObj = new URL(url);
-    const pathParts = urlObj.pathname.split('/').filter(p => p); // Remove empty parts
-
-    // Find the index of 'upload' in the path
-    const uploadIndex = pathParts.findIndex(part => part === 'upload');
-    if (uploadIndex === -1) {
-      return null;
-    }
-
-    // Get everything after 'upload'
-    // Format: ['image', 'upload', 'v123', 'w_500', 'linkkk', 'qr-logos', '5708', 'logo_abc.png']
-    let partsAfterUpload = pathParts.slice(uploadIndex + 1);
-
-    // Skip version if present (starts with 'v' followed by numbers)
-    if (partsAfterUpload[0]?.match(/^v\d+$/)) {
-      partsAfterUpload = partsAfterUpload.slice(1);
-    }
-
-    // Skip transformations - they match pattern: single letter, underscore, then alphanumeric
-    // Or combinations with commas: w_500,c_limit, etc.
-    // Examples: w_500, h_500, c_limit, q_auto, f_auto, w_500,c_limit, etc.
-    // The publicId starts when we find something that doesn't match transformation patterns
-    let publicIdStartIndex = 0;
-
-    for (let i = 0; i < partsAfterUpload.length; i++) {
-      const part = partsAfterUpload[i];
-      // Transformations match: [a-z]_[a-z0-9]+ (like w_500, c_limit)
-      // Or combinations: [a-z]_[a-z0-9]+(,[a-z]_[a-z0-9]+)* (like w_500,c_limit)
-      // PublicId folders don't match this pattern (like 'linkkk', 'qr-logos')
-      const isTransformation = part && (
-        part.match(/^[a-z]_[a-z0-9]+$/i) || // Single transformation: w_500
-        part.match(/^[a-z]_[a-z0-9]+(,[a-z]_[a-z0-9]+)+$/i) // Multiple: w_500,c_limit
-      );
-
-      if (!isTransformation) {
-        publicIdStartIndex = i;
-        break;
-      }
-    }
-
-    // Join all parts from publicIdStartIndex onwards
-    const publicIdWithExt = partsAfterUpload.slice(publicIdStartIndex).join('/');
-
-    if (!publicIdWithExt) {
-      return null;
-    }
-
-    // Remove file extension
-    const publicId = publicIdWithExt.replace(/\.(jpg|jpeg|png|gif|webp|svg)$/i, '');
-
-    return publicId || null;
-  } catch (error) {
-    console.error('Error extracting Cloudinary publicId:', error, url);
-    return null;
-  }
-}
+import { LOGO_SIZE, clampLogoSize, logosToDelete, saveQrConfig } from '@/app/utils/qrLogo';
 
 interface QRCodeEditorProps {
   shortUrl: string;
@@ -133,48 +71,22 @@ export default function QRCodeEditor({
   // Check if config has changes
   const hasChanges = JSON.stringify(config) !== JSON.stringify(originalConfig);
 
-  // Save handler - clear orphaned logos and delete removed logos from Cloudinary
+  // Save, then remove from Cloudinary what is no longer used. In that order, so
+  // a failed save never leaves the stored config pointing at a deleted image.
   const handleSave = useCallback(async () => {
-    // Check if logo was removed (had logo before, now null/empty)
-    const hadLogo = originalConfig.logoUrl && originalConfig.logoUrl.trim() !== '';
-    const hasLogo = config.logoUrl && config.logoUrl.trim() !== '';
-    const logoRemoved = hadLogo && !hasLogo;
-    const logoChanged = hadLogo && hasLogo && originalConfig.logoUrl !== config.logoUrl;
+    const saved = await saveQrConfig(config, updateConfig);
+    // Thrown so the save bar stays and says what failed
+    if (!saved) throw new Error(t('saveError'));
 
-    // If logo was removed or changed, and the old logo was from Cloudinary, delete it
-    if ((logoRemoved || logoChanged) && originalConfig.logoUrl) {
-      const oldPublicId = extractCloudinaryPublicId(originalConfig.logoUrl);
-      if (oldPublicId) {
-        try {
-          console.log('Deleting old logo from Cloudinary:', {
-            oldLogoUrl: originalConfig.logoUrl,
-            publicId: oldPublicId,
-            reason: logoRemoved ? 'removed' : 'changed'
-          });
-          await qrService.deleteLogo(oldPublicId);
-          console.log('Old logo deleted successfully');
-        } catch (error) {
-          // Log but don't block save if deletion fails
-          console.error('Failed to delete old logo from Cloudinary:', {
-            error,
-            publicId: oldPublicId,
-            logoUrl: originalConfig.logoUrl
-          });
-        }
-      } else {
-        console.warn('Could not extract publicId from logo URL:', originalConfig.logoUrl);
-      }
+    const unused = logosToDelete(originalConfig.logoUrl, saved.logoUrl, orphanedLogoIds);
+    setOriginalConfig(saved);
+    setOrphanedLogoIds([]);
+    toast.success(t('saveSuccess'));
+    const deletions = await Promise.allSettled(unused.map((publicId) => qrService.deleteLogo(publicId)));
+    if (deletions.some((d) => d.status === 'rejected')) {
+      console.warn('Some unused logos could not be deleted');
     }
-
-    const result = await updateConfig(config);
-    if (result.success) {
-      setOriginalConfig(config);
-      setOrphanedLogoIds([]); // Clear orphaned logos since config is saved
-      toast.success(t('saveSuccess'));
-    } else {
-      toast.error(t('saveError'));
-    }
-  }, [config, originalConfig, updateConfig, toast, t]);
+  }, [config, originalConfig, orphanedLogoIds, updateConfig, toast, t]);
 
   // Cancel handler - delete orphaned logos from Cloudinary
   const handleCancel = useCallback(async () => {
@@ -230,7 +142,7 @@ export default function QRCodeEditor({
       {/* Preview and Controls */}
       <div className="flex flex-col lg:flex-row gap-6">
         {/* QR Preview */}
-        <div className="flex flex-col items-center gap-4">
+        <div className="flex flex-col items-center gap-4 lg:sticky lg:top-24 lg:self-start">
           <motion.div
             initial={{ opacity: 0, y: -20 }}
             animate={{ opacity: 1, y: 0 }}
@@ -346,7 +258,7 @@ export default function QRCodeEditor({
           </div>
 
           {/* Logo Upload */}
-          {/* <LogoUploader
+          <LogoUploader
             shortUrl={shortUrl}
             currentLogoUrl={config.logoUrl}
             onLogoChange={(url, publicId) => {
@@ -362,7 +274,33 @@ export default function QRCodeEditor({
                 });
               }
             }}
-          /> */}
+          />
+
+          {config.logoUrl && (
+            <div className="flex flex-col gap-2">
+              <label htmlFor={`logo-size-${shortUrl}`} className="text-sm font-medium text-dark/70">
+                {t('logoSize')}
+              </label>
+              <input
+                id={`logo-size-${shortUrl}`}
+                type="range"
+                min={LOGO_SIZE.min}
+                max={LOGO_SIZE.max}
+                step={LOGO_SIZE.step}
+                value={clampLogoSize(config.logoSize)}
+                onChange={(e) => updateLocalConfig({ logoSize: Number(e.target.value) })}
+                className="w-full h-8 accent-dark cursor-pointer"
+              />
+              <div className="flex justify-between text-xs text-dark/70" aria-hidden="true">
+                <span>{t('logoSizeSmall')}</span>
+                <span>{t('logoSizeLarge')}</span>
+              </div>
+              {/* On narrow screens the main preview is far above the control */}
+              <div className="lg:hidden self-center p-2 bg-white rounded-2xl border border-dark/5">
+                <QRCodePreview url={qrUrl} config={config} size={125} />
+              </div>
+            </div>
+          )}
 
           {/* Reset button */}
           <Button
