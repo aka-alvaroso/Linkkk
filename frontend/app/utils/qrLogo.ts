@@ -4,9 +4,9 @@ import type { Options, DotType, CornerSquareType } from 'qr-code-styling';
 
 // Share of the error correction capacity the logo may cover. Below min the logo
 // is barely visible (and not drawn at all near 0.05); far above max the code
-// stops being readable. The server enforces the same limits
-// (backend/v2/validators/qr.js).
-export const LOGO_SIZE = { min: 0.15, max: 0.4, step: 0.05 } as const;
+// stops being readable: up to max every reading test passed. The server
+// enforces the same limits (backend/v2/validators/qr.js).
+export const LOGO_SIZE = { min: 0.15, max: 0.35, step: 0.05 } as const;
 
 export const LOGO_FILE = { maxBytes: 2 * 1024 * 1024, minSide: 150, maxSide: 2000 } as const;
 
@@ -53,6 +53,17 @@ export function buildQrOptions(url: string, config: QRConfig, render: QrRender) 
       errorCorrectionLevel: render.errorCorrectionLevel ?? (config.logoUrl ? 'H' : 'M'),
     },
   } satisfies Partial<Options>;
+}
+
+// Returns the config as the server stored it, which becomes the new reference
+// for "unsaved changes", or null if it could not be saved
+export async function saveQrConfig(
+  config: QRConfig,
+  update: (body: QRConfig) => Promise<{ success: boolean; data?: QRConfig }>,
+): Promise<QRConfig | null> {
+  // A stored size may predate the current range
+  const result = await update({ ...config, logoSize: clampLogoSize(config.logoSize) });
+  return result.success && result.data ? result.data : null;
 }
 
 // Key under QRCodeEditor.logoUpload for an error code of the upload endpoint

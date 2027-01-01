@@ -56,8 +56,20 @@ describe('QR logo', () => {
     expect(await read()).toMatchObject({ logoUrl: null, logoSize: 0.25 });
   });
 
-  it.each([0.15, 0.4])('accepts the size %p, an end of the range', async (logoSize) => {
+  it.each([0.15, 0.35])('accepts the size %p, an end of the range', async (logoSize) => {
     expect((await save({ logoUrl: LOGO_URL, logoSize })).status).toBe(200);
+  });
+
+  // QR codes saved with the old default, and tabs still open with it, send 0.4
+  it.each([0.36, 0.4])('stores the former size %p as 0.35 instead of failing', async (logoSize) => {
+    expect((await save({ logoUrl: LOGO_URL, logoSize })).status).toBe(200);
+    expect((await read()).logoSize).toBe(0.35);
+  });
+
+  it('saves a QR without logo that still carries the former default', async () => {
+    const res = await save({ foregroundColor: '#112233', logoUrl: null, logoSize: 0.4 });
+    expect(res.status).toBe(200);
+    expect(await read()).toMatchObject({ foregroundColor: '#112233', logoUrl: null });
   });
 
   it.each([0.14, 0.41, 1, -0.2, '0.3', null])('rejects the size %p and stores nothing', async (logoSize) => {

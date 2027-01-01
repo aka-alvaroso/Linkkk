@@ -2,8 +2,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { DEFAULT_QR_CONFIG } from '../app/types/qr.ts';
 import {
   LOGO_SIZE,
+  saveQrConfig,
   clampLogoSize,
   buildQrOptions,
   uploadErrorKey,
@@ -25,7 +27,7 @@ const options = (extra, level) =>
   buildQrOptions('https://linkkk.dev/r/abc?src=qr', { ...config, ...extra }, { size: 125, margin: 5, ...level });
 
 test('the range is the one the reading test allows', () => {
-  assert.deepEqual([LOGO_SIZE.min, LOGO_SIZE.max], [0.15, 0.4]);
+  assert.deepEqual([LOGO_SIZE.min, LOGO_SIZE.max], [0.15, 0.35]);
 });
 
 test('a size outside the range is brought inside it', () => {
@@ -33,6 +35,32 @@ test('a size outside the range is brought inside it', () => {
   assert.equal(clampLogoSize(1), LOGO_SIZE.max);
   assert.equal(clampLogoSize(0.3), 0.3);
   assert.equal(clampLogoSize(Number.NaN), LOGO_SIZE.max);
+});
+
+test('the default size is inside the range', () => {
+  assert.equal(DEFAULT_QR_CONFIG.logoSize, LOGO_SIZE.max);
+});
+
+test('a stored size makes no difference to a QR without logo', () => {
+  assert.deepEqual(options({ logoSize: 0.4 }), options({ logoSize: 0.35 }));
+  assert.equal(options({ logoSize: 0.4 }).image, '');
+});
+
+// The editor compares what it remembers with what it shows: if it kept 0.4 after
+// the server stored 0.35 it would keep warning about unsaved changes
+test('saving a stored 0.4 sends 0.35 and remembers what the server answered', async () => {
+  const sent = [];
+  const answer = { ...config, logoSize: 0.35 };
+  const saved = await saveQrConfig({ ...config, logoSize: 0.4 }, async (body) => {
+    sent.push(body.logoSize);
+    return { success: true, data: answer };
+  });
+  assert.deepEqual(sent, [0.35]);
+  assert.equal(saved, answer);
+});
+
+test('a failed save remembers nothing', async () => {
+  assert.equal(await saveQrConfig(config, async () => ({ success: false })), null);
 });
 
 test('without a logo the QR on screen is drawn as before', () => {

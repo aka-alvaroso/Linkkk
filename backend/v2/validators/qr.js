@@ -62,6 +62,11 @@ const isValidLogoUrl = (url) => {
   }
 };
 
+const MAX_LOGO_SIZE = 0.35;
+// Former maximum and default: saved QR codes and tabs opened before the change
+// still send it, so it is lowered instead of rejected
+const FORMER_MAX_LOGO_SIZE = 0.4;
+
 const qrConfigSchema = z.object({
   foregroundColor: z
     .string()
@@ -86,7 +91,8 @@ const qrConfigSchema = z.object({
   logoSize: z
     .number()
     .min(0.15, "Logo size must be at least 0.15")
-    .max(0.4, "Logo size must be at most 0.4")
+    .max(FORMER_MAX_LOGO_SIZE, `Logo size must be at most ${MAX_LOGO_SIZE}`)
+    .transform((size) => Math.min(size, MAX_LOGO_SIZE))
     .optional(),
   dotsStyle: z.enum(["square", "rounded", "dots"]).optional(),
   cornersStyle: z.enum(["square", "rounded"]).optional(),

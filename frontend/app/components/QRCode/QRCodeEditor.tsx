@@ -13,7 +13,7 @@ import { DEFAULT_QR_CONFIG } from '@/app/types/qr';
 import { useToast } from '@/app/hooks/useToast';
 import { useTranslations } from 'next-intl';
 import { qrService } from '@/app/services/api/qrService';
-import { LOGO_SIZE, clampLogoSize, logosToDelete } from '@/app/utils/qrLogo';
+import { LOGO_SIZE, clampLogoSize, logosToDelete, saveQrConfig } from '@/app/utils/qrLogo';
 
 interface QRCodeEditorProps {
   shortUrl: string;
@@ -74,13 +74,12 @@ export default function QRCodeEditor({
   // Save, then remove from Cloudinary what is no longer used. In that order, so
   // a failed save never leaves the stored config pointing at a deleted image.
   const handleSave = useCallback(async () => {
-    // A stored size may predate the current range, which the server enforces
-    const result = await updateConfig({ ...config, logoSize: clampLogoSize(config.logoSize) });
+    const saved = await saveQrConfig(config, updateConfig);
     // Thrown so the save bar stays and says what failed
-    if (!result.success) throw new Error(t('saveError'));
+    if (!saved) throw new Error(t('saveError'));
 
-    const unused = logosToDelete(originalConfig.logoUrl, config.logoUrl, orphanedLogoIds);
-    setOriginalConfig(config);
+    const unused = logosToDelete(originalConfig.logoUrl, saved.logoUrl, orphanedLogoIds);
+    setOriginalConfig(saved);
     setOrphanedLogoIds([]);
     toast.success(t('saveSuccess'));
     const deletions = await Promise.allSettled(unused.map((publicId) => qrService.deleteLogo(publicId)));
