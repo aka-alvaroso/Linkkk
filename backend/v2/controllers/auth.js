@@ -14,6 +14,7 @@ const {
 const { hashPassword, passwordChangeCutoff } = require("../utils/password");
 const { sendPasswordResetEmail } = require("../services/emailService");
 const {
+  ACTIONS,
   startConfirmation,
   startedConfirmation,
   finishConfirmation,
@@ -1022,38 +1023,43 @@ const githubCallback = async (req, res) => {
 
 const oauthServices = { google: googleOAuthService, github: githubOAuthService };
 
-const backToSettings = (res, confirmed) =>
-  res.redirect(`${config.frontend.url}/settings?confirmed=${confirmed ? 1 : 0}`);
+const backToSettings = (res, confirmed, action) =>
+  res.redirect(
+    `${config.frontend.url}/settings?confirmed=${confirmed ? 1 : 0}${action ? `&action=${action}` : ""}`
+  );
 
 /**
- * GET /auth/oauth/confirm
+ * GET /auth/oauth/confirm?action=email|password|delete
  * Sends an account without a password to its own provider, to confirm who is
  * there before a change in the settings. It doesn't sign in.
  */
 const confirmOAuth = async (req, res) => {
   if (!req.user) return errorResponse(res, ERRORS.UNAUTHORIZED);
+  const { action } = req.query;
+  if (!ACTIONS.includes(action)) return backToSettings(res, false);
   const service = oauthServices[req.user.oauthProvider];
-  if (!service) return backToSettings(res, false);
-  return res.redirect(service.getAuthorizationUrl(startConfirmation(res, req.user)));
+  if (!service) return backToSettings(res, false, action);
+  return res.redirect(service.getAuthorizationUrl(startConfirmation(res, req.user, action)));
 };
 
 // Coming back from there
 const confirmAccount = async (req, res, started, provider) => {
+  const { action } = started;
   forgetStart(res);
   try {
     const { code } = req.query;
-    if (!code) return backToSettings(res, false);
+    if (!code) return backToSettings(res, false, action);
 
     const { access_token } = await oauthServices[provider].exchangeCodeForToken(code);
     const { id } = await oauthServices[provider].getUserInfo(access_token);
-    return backToSettings(res, await finishConfirmation(res, started, provider, id));
+    return backToSettings(res, await finishConfirmation(res, started, provider, id), action);
   } catch (error) {
     logger.error("Error confirming an account", {
       type: "OAUTH",
       userId: started.id,
       error: error.message,
     });
-    return backToSettings(res, false);
+    return backToSettings(res, false, action);
   }
 };
 

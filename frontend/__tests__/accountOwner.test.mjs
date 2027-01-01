@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { accountErrorKey, needsProvider, providerName } from '../app/utils/accountOwner.ts';
+import { accountErrorKey, needsProvider, providerName, readConfirmation } from '../app/utils/accountOwner.ts';
 
 const messages = (locale) =>
   JSON.parse(readFileSync(new URL(`../messages/${locale}.json`, import.meta.url), 'utf8')).SettingsPage;
@@ -29,6 +29,15 @@ test('only an account known to have no password goes to its provider', () => {
   assert.equal(needsProvider({ hasPassword: false }), true);
   for (const user of [{ hasPassword: true }, {}, null]) assert.equal(needsProvider(user), false);
   assert.deepEqual(['github', 'google'].map(providerName), ['GitHub', 'Google']);
+});
+
+test('coming back from the provider says what was confirmed, and where', () => {
+  assert.equal(readConfirmation('?tab=x'), null);
+  assert.deepEqual(readConfirmation('?confirmed=1&action=password'), { action: 'password', tab: 'security', ok: true });
+  assert.deepEqual(readConfirmation('?confirmed=0&action=delete'), { action: 'delete', tab: 'danger', ok: false });
+  for (const search of ['?confirmed=1', '?confirmed=1&action=other', '?confirmed=1&action=constructor']) {
+    assert.deepEqual(readConfirmation(search), { action: null, tab: null, ok: false });
+  }
 });
 
 test('the settings say the same things in both languages', () => {

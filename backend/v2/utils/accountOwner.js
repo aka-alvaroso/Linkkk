@@ -4,7 +4,8 @@
  *
  * With a password, the password. Without one, having just signed in again with
  * the Google or GitHub of the account, which leaves a confirmation in a cookie of
- * its own: the session never carries it, so having the session doesn't help.
+ * its own: the session never carries it, so having the session doesn't help. It is
+ * asked for one of these actions, and serves for no other.
  */
 
 const crypto = require("crypto");
@@ -15,6 +16,8 @@ const ERRORS = require("../constants/errorCodes");
 const { verifyWithRotation } = require("./jwtSecrets");
 const { comparePassword } = require("./password");
 const { createQuota } = require("./quota");
+
+const ACTIONS = ["email", "password", "delete"];
 
 const CONFIRMATION_MS = 5 * 60 * 1000;
 const START_MS = 10 * 60 * 1000;
@@ -53,11 +56,12 @@ const read = (req, { cookie, audience }) => {
 
 /**
  * Remembers that this browser left to confirm an account.
+ * @param {string} action - One of ACTIONS
  * @returns {string} state to send to the provider
  */
-const startConfirmation = (res, user) => {
+const startConfirmation = (res, user, action) => {
   const state = crypto.randomBytes(32).toString("hex");
-  res.cookie(START.cookie, sign({ id: user.id, state }, START, START_MS), {
+  res.cookie(START.cookie, sign({ id: user.id, action, state }, START, START_MS), {
     ...startOptions,
     maxAge: START_MS,
   });
@@ -66,7 +70,7 @@ const startConfirmation = (res, user) => {
 
 /**
  * The confirmation this browser is coming back from, if it is not signing in.
- * @returns {{ id: number } | null}
+ * @returns {{ id: number, action: string } | null}
  */
 const startedConfirmation = (req) => {
   const started = read(req, START);
@@ -77,7 +81,7 @@ const startedConfirmation = (req) => {
  * Leaves the confirmation if the account of the provider is the one connected.
  * @returns {Promise<boolean>}
  */
-const finishConfirmation = async (res, { id }, provider, oauthId) => {
+const finishConfirmation = async (res, { id, action }, provider, oauthId) => {
   const user = await prisma.user.findUnique({
     where: { id },
     select: { oauthProvider: true, oauthId: true, blockedAt: true },
@@ -85,7 +89,7 @@ const finishConfirmation = async (res, { id }, provider, oauthId) => {
   if (!oauthId || !user || user.blockedAt) return false;
   if (user.oauthProvider !== provider || user.oauthId !== String(oauthId)) return false;
 
-  res.cookie(CONFIRMATION.cookie, sign({ id }, CONFIRMATION, CONFIRMATION_MS), {
+  res.cookie(CONFIRMATION.cookie, sign({ id, action }, CONFIRMATION, CONFIRMATION_MS), {
     ...confirmationOptions,
     maxAge: CONFIRMATION_MS,
   });
@@ -110,9 +114,10 @@ const attempts = createQuota({
  * just been replaced, works once even if several requests arrive together.
  *
  * @param {import("express").Request} req - After `auth`
+ * @param {string[]} actions - What the request is going to do, from ACTIONS
  * @returns {Promise<{ error: object } | { where: object, email: string }>}
  */
-const checkOwner = async (req) => {
+const checkOwner = async (req, actions) => {
   const { id } = req.user;
   const stored = await prisma.user.findUnique({
     where: { id },
@@ -126,7 +131,9 @@ const checkOwner = async (req) => {
   if (!password) {
     const confirmation = read(req, CONFIRMATION);
     const since = passwordChangedAt ? Math.floor(passwordChangedAt.getTime() / 1000) : 0;
-    return confirmation?.id === id && confirmation.iat >= since
+    return confirmation?.id === id &&
+      confirmation.iat >= since &&
+      actions.every((action) => action === confirmation.action)
       ? owner
       : { error: ERRORS.ACCOUNT_CONFIRMATION_REQUIRED };
   }
@@ -144,6 +151,7 @@ const checkOwner = async (req) => {
 };
 
 module.exports = {
+  ACTIONS,
   startConfirmation,
   startedConfirmation,
   finishConfirmation,

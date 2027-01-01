@@ -27,7 +27,7 @@ import { userService } from "@/app/services/api/userService";
 import { useTranslations } from 'next-intl';
 import CancelSubscriptionModal from "@/app/components/Modal/CancelSubscriptionModal";
 import { HttpError } from "@/app/utils/errors";
-import { accountErrorKey, needsProvider, CONFIRMATION_MS } from "@/app/utils/accountOwner";
+import { accountErrorKey, needsProvider, readConfirmation, CONFIRMATION_MS, type OwnerAction } from "@/app/utils/accountOwner";
 import OwnerCheck from "@/app/components/Settings/OwnerCheck";
 import LanguageSwitcher from "@/app/components/ui/LanguageSwitcher/LanguageSwitcher";
 import CustomDomains from "@/app/components/CustomDomains/CustomDomains";
@@ -38,9 +38,6 @@ import { API_CONFIG } from "@/app/config/api";
 const API_BASE_URL = API_CONFIG.BASE_URL;
 
 type SettingsTab = "account" | "security" | "domains" | "danger";
-
-// The tab to come back to after confirming with Google or GitHub
-const CONFIRM_TAB_KEY = "settings-confirm-tab";
 
 interface SettingsTabConfig {
   id: SettingsTab;
@@ -81,8 +78,8 @@ export default function SettingsPage() {
   const [currentPassword, setCurrentPassword] = useState("");
   const [emailPassword, setEmailPassword] = useState("");
   const [deletePassword, setDeletePassword] = useState("");
-  // Confirmed with Google or GitHub, for accounts without a password
-  const [confirmed, setConfirmed] = useState(false);
+  // What was confirmed with Google or GitHub, for accounts without a password
+  const [confirmed, setConfirmed] = useState<OwnerAction | null>(null);
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showNewPassword, setShowNewPassword] = useState(false);
@@ -125,16 +122,13 @@ export default function SettingsPage() {
 
   // Coming back from confirming with Google or GitHub
   useEffect(() => {
-    const result = new URLSearchParams(window.location.search).get("confirmed");
-    if (result === null) return;
+    const result = readConfirmation(window.location.search);
+    if (!result) return;
     window.history.replaceState(null, "", window.location.pathname);
 
-    const tab = sessionStorage.getItem(CONFIRM_TAB_KEY);
-    sessionStorage.removeItem(CONFIRM_TAB_KEY);
-    if (tab === "security" || tab === "danger") setActiveTab(tab);
-
-    if (result === "1") {
-      setConfirmed(true);
+    if (result.tab) setActiveTab(result.tab);
+    if (result.ok) {
+      setConfirmed(result.action);
       toast.success(t('toastConfirmed'));
     } else {
       toast.error(t('toastNotConfirmed'));
@@ -144,27 +138,26 @@ export default function SettingsPage() {
 
   useEffect(() => {
     if (!confirmed) return;
-    const timer = setTimeout(() => setConfirmed(false), CONFIRMATION_MS);
+    const timer = setTimeout(() => setConfirmed(null), CONFIRMATION_MS);
     return () => clearTimeout(timer);
   }, [confirmed]);
 
-  const handleConfirm = () => {
-    sessionStorage.setItem(CONFIRM_TAB_KEY, activeTab);
-    window.location.href = `${API_BASE_URL}/auth/oauth/confirm`;
+  const handleConfirm = (action: OwnerAction) => {
+    window.location.href = `${API_BASE_URL}/auth/oauth/confirm?action=${action}`;
   };
 
   // Email, password and deleting the account
   const showAccountError = (error: unknown) => {
     const key = accountErrorKey(error);
-    if (error instanceof HttpError && error.code === 'ACCOUNT_CONFIRMATION_REQUIRED') setConfirmed(false);
+    if (error instanceof HttpError && error.code === 'ACCOUNT_CONFIRMATION_REQUIRED') setConfirmed(null);
     if (key) toast.error(t(key));
     else if (error instanceof HttpError) toast.error(error.message);
     else toast.error(t('toastError'));
   };
 
   /** What the server will ask for, before bothering it */
-  const canContinue = (password: string) => {
-    if (needsProvider(user) ? confirmed : password) return true;
+  const canContinue = (action: OwnerAction, password: string) => {
+    if (needsProvider(user) ? confirmed === action : password) return true;
     toast.error(t(needsProvider(user) ? 'toastConfirmationRequired' : 'toastCurrentPasswordRequired'));
     return false;
   };
@@ -201,7 +194,7 @@ export default function SettingsPage() {
       toast.error(t('toastEmailEmpty'));
       return;
     }
-    if (!canContinue(emailPassword)) return;
+    if (!canContinue("email", emailPassword)) return;
 
     setLoading(true);
     try {
@@ -217,7 +210,7 @@ export default function SettingsPage() {
       });
       toast.success(t('toastEmailUpdated'));
       setEmailPassword("");
-      setConfirmed(false);
+      setConfirmed(null);
     } catch (error) {
       showAccountError(error);
     } finally {
@@ -235,7 +228,7 @@ export default function SettingsPage() {
       toast.error(t('toastPasswordMismatch'));
       return;
     }
-    if (!canContinue(currentPassword)) return;
+    if (!canContinue("password", currentPassword)) return;
 
     setLoading(true);
     try {
@@ -248,7 +241,7 @@ export default function SettingsPage() {
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
-      setConfirmed(false);
+      setConfirmed(null);
       // From now on the account has one
       setUser({ ...user!, hasPassword: true });
     } catch (error) {
@@ -284,7 +277,7 @@ export default function SettingsPage() {
 
 
   const handleDeleteAccount = async () => {
-    if (!canContinue(deletePassword)) return;
+    if (!canContinue("delete", deletePassword)) return;
     if (!confirm(t('confirmDeleteAccount'))) {
       return;
     }
@@ -469,8 +462,8 @@ export default function SettingsPage() {
                           reason={t('ownerReasonEmail')}
                           password={emailPassword}
                           onPasswordChange={setEmailPassword}
-                          confirmed={confirmed}
-                          onConfirm={handleConfirm}
+                          confirmed={confirmed === "email"}
+                          onConfirm={() => handleConfirm("email")}
                         />
                       </div>
                       <Button variant="solid" size="sm" rounded="xl" onClick={handleUpdateEmail} disabled={loading} className="mt-3 bg-dark hover:bg-secondary hover:text-light border border-dark">{t('updateEmail')}</Button>
@@ -563,8 +556,8 @@ export default function SettingsPage() {
                         reason={t('ownerReasonPassword')}
                         password={currentPassword}
                         onPasswordChange={setCurrentPassword}
-                        confirmed={confirmed}
-                        onConfirm={handleConfirm}
+                        confirmed={confirmed === "password"}
+                        onConfirm={() => handleConfirm("password")}
                       />
 
                       {/* New Password */}
@@ -664,8 +657,8 @@ export default function SettingsPage() {
                         reason={t('ownerReasonDelete')}
                         password={deletePassword}
                         onPasswordChange={setDeletePassword}
-                        confirmed={confirmed}
-                        onConfirm={handleConfirm}
+                        confirmed={confirmed === "delete"}
+                        onConfirm={() => handleConfirm("delete")}
                       />
                       <Button
                         variant="solid"

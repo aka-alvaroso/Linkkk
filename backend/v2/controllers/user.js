@@ -41,7 +41,10 @@ const updateUser = async (req, res) => {
 
     // SECURITY: an open session is not enough to change what signs in to the account
     if (newEmail !== undefined || password !== undefined) {
-      owner = await checkOwner(req);
+      owner = await checkOwner(req, [
+        ...(newEmail !== undefined ? ["email"] : []),
+        ...(password !== undefined ? ["password"] : []),
+      ]);
       if (owner.error) return errorResponse(res, owner.error);
 
       if (password !== undefined) {
@@ -132,7 +135,7 @@ const deleteUser = async (req, res) => {
   const user = req.user;
 
   try {
-    const owner = await checkOwner(req);
+    const owner = await checkOwner(req, ["delete"]);
     if (owner.error) return errorResponse(res, owner.error);
 
     // Stop billing before the account (and its subscription row) disappears.

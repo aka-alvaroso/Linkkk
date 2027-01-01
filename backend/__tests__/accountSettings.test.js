@@ -81,9 +81,9 @@ const resetLink = async (userId) => {
   return token;
 };
 
-const startConfirming = async (token, provider) => {
+const startConfirming = async (token, provider, action = 'delete') => {
   providers[provider].getAuthorizationUrl.mockImplementation((state) => `https://provider.test/?state=${state}`);
-  const res = await request(app).get('/auth/oauth/confirm').set(visitor()).set('Cookie', `token=${token}`);
+  const res = await request(app).get(`/auth/oauth/confirm?action=${action}`).set(visitor()).set('Cookie', `token=${token}`);
   return {
     res,
     cookie: `oauth_confirm=${extractCookie(res.headers['set-cookie'], 'oauth_confirm')}`,
@@ -96,22 +96,25 @@ const comeBack = (provider, oauthId, { cookie, state }) => {
   providers[provider].getUserInfo.mockResolvedValue({ id: oauthId, email: 'someone@else.test', name: 'Someone' });
   return request(app).get(`/auth/callback/${provider}?code=c&state=${state}`).set(visitor()).set('Cookie', cookie);
 };
-const confirmed = async ({ user, token }) => {
-  const back = await comeBack(user.oauthProvider, user.oauthId, await startConfirming(token, user.oauthProvider));
+const confirmed = async ({ user, token }, action = 'delete') => {
+  const back = await comeBack(user.oauthProvider, user.oauthId, await startConfirming(token, user.oauthProvider, action));
   return `account_confirmation=${extractCookie(back.headers['set-cookie'], 'account_confirmation')}`;
 };
 
 // The three things that ask who is doing it
 const ACTIONS = {
   'changing the email': {
+    action: 'email',
     act: (token, proof, extra) => put(token, { email: `new_${unique()}@example.com`, ...proof }, extra),
     done: async (user) => (await stored(user.id)).email !== user.email,
   },
   'changing the password': {
+    action: 'password',
     act: (token, proof, extra) => put(token, { password: NEW_PASSWORD, ...proof }, extra),
     done: async (user) => (await stored(user.id)).password !== user.password,
   },
   'deleting the account': {
+    action: 'delete',
     act: (token, proof, extra) => remove(token, proof, extra),
     done: async (user) => (await stored(user.id)) === null,
   },
@@ -276,20 +279,45 @@ describe('Notice of the password', () => {
 
   it('is sent when it is set for the first time', async () => {
     const account = await withProvider();
-    await put(account.token, { password: NEW_PASSWORD }, await confirmed(account)).expect(200);
+    await put(account.token, { password: NEW_PASSWORD }, await confirmed(account, 'password')).expect(200);
     expect(email.sendPasswordChangedNotice).toHaveBeenCalledWith({ toEmail: account.user.email });
   });
 });
 
 describe('Accounts without a password', () => {
-  it.each(each)('%s needs the provider of the account', async (_name, { act, done }) => {
+  it.each(each)('%s needs the provider of the account', async (_name, { act, done, action }) => {
     const account = await withProvider();
     const res = await act(account.token, { currentPassword: 'Whatever-1!' });
     expect([res.status, res.body.code]).toEqual([403, 'ACCOUNT_CONFIRMATION_REQUIRED']);
     expect(await done(account.user)).toBe(false);
 
-    expect((await act(account.token, {}, await confirmed(account))).status).toBe(200);
+    expect((await act(account.token, {}, await confirmed(account, action))).status).toBe(200);
     expect(await done(account.user)).toBe(true);
+  });
+
+  it.each(each)('%s does not take a confirmation asked for something else', async (_name, { act, done, action }) => {
+    const account = await withProvider();
+    for (const other of ['email', 'password', 'delete'].filter((name) => name !== action)) {
+      const res = await act(account.token, {}, await confirmed(account, other));
+      expect([res.status, res.body.code]).toEqual([403, 'ACCOUNT_CONFIRMATION_REQUIRED']);
+    }
+    expect(await done(account.user)).toBe(false);
+  });
+
+  it('one confirmation does not change the email and the password together', async () => {
+    const account = await withProvider();
+    for (const action of ['email', 'password']) {
+      const both = { email: `new_${unique()}@example.com`, password: NEW_PASSWORD };
+      expect((await put(account.token, both, await confirmed(account, action))).status).toBe(403);
+    }
+    expect(await stored(account.user.id)).toMatchObject({ email: account.user.email, password: null });
+  });
+
+  it.each(['', 'other', 'delete&action=email', 'constructor'])('does not confirm an unknown action: "%s"', async (action) => {
+    const { token } = await withProvider();
+    const { res, cookie } = await startConfirming(token, 'google', action);
+    expect(res.headers.location).toBe(`${SETTINGS}?confirmed=0`);
+    expect(cookie).toBe('oauth_confirm=null');
   });
 
   it('works with GitHub too', async () => {
@@ -306,7 +334,7 @@ describe('Accounts without a password', () => {
     const account = await withProvider();
     const users = await prisma.user.count();
     const back = await comeBack('google', account.user.oauthId, await startConfirming(account.token, 'google'));
-    expect(back.headers.location).toBe(`${SETTINGS}?confirmed=1`);
+    expect(back.headers.location).toBe(`${SETTINGS}?confirmed=1&action=delete`);
     const set = back.headers['set-cookie'];
     expect(extractCookie(set, 'token=')).toBeNull();
     expect(set.find((cookie) => cookie.startsWith('account_confirmation='))).toMatch(/Max-Age=300;.*HttpOnly/);
@@ -318,7 +346,7 @@ describe('Accounts without a password', () => {
     const other = await withProvider(provider);
     for (const id of [other.user.oauthId, 'nobody-here']) {
       const back = await comeBack(provider, id, await startConfirming(account.token, provider));
-      expect(back.headers.location).toBe(`${SETTINGS}?confirmed=0`);
+      expect(back.headers.location).toBe(`${SETTINGS}?confirmed=0&action=delete`);
       expect(extractCookie(back.headers['set-cookie'], 'account_confirmation')).toBeFalsy();
     }
   });
@@ -326,7 +354,7 @@ describe('Accounts without a password', () => {
   it('the same number in the other provider does not confirm', async () => {
     const account = await withProvider('google');
     const back = await comeBack('github', account.user.oauthId, await startConfirming(account.token, 'google'));
-    expect(back.headers.location).toBe(`${SETTINGS}?confirmed=0`);
+    expect(back.headers.location).toBe(`${SETTINGS}?confirmed=0&action=delete`);
     expect(extractCookie(back.headers['set-cookie'], 'account_confirmation')).toBeFalsy();
   });
 
@@ -338,7 +366,7 @@ describe('Accounts without a password', () => {
 
   it('cannot be used twice', async () => {
     const account = await withProvider();
-    const proof = await confirmed(account);
+    const proof = await confirmed(account, 'email');
     const first = await put(account.token, { email: `new_${unique()}@example.com` }, proof);
     expect(first.status).toBe(200);
     const current = extractCookie(first.headers['set-cookie'], 'token');
@@ -383,7 +411,7 @@ describe('Accounts without a password', () => {
     const start = await startConfirming(account.token, 'google');
     await prisma.user.update({ where: { id: account.user.id }, data: { blockedAt: new Date() } });
     const back = await comeBack('google', account.user.oauthId, start);
-    expect(back.headers.location).toBe(`${SETTINGS}?confirmed=0`);
+    expect(back.headers.location).toBe(`${SETTINGS}?confirmed=0&action=delete`);
   });
 
   it('a guest has nothing to confirm', async () => {
@@ -395,7 +423,7 @@ describe('Accounts without a password', () => {
   it('an account without a provider goes back to the settings', async () => {
     const { token } = await withPassword();
     const { res } = await startConfirming(token, 'google');
-    expect(res.headers.location).toBe(`${SETTINGS}?confirmed=0`);
+    expect(res.headers.location).toBe(`${SETTINGS}?confirmed=0&action=delete`);
   });
 
   it('still can set a password with the recovery link', async () => {
@@ -422,7 +450,7 @@ describe('Two changes at once', () => {
   };
 
   it.each([
-    ['confirmation', withProvider, async (account) => [{}, await confirmed(account)]],
+    ['confirmation', withProvider, async (account) => [{}, await confirmed(account, 'email')]],
     ['password', withPassword, async ({ password }) => [{ currentPassword: password }]],
   ])('the same %s serves for one', async (_name, create, prove) => {
     const account = await create();
