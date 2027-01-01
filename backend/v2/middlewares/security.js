@@ -170,8 +170,18 @@ const createGroupLimiter = byRequester(HOUR, { account: 30 });
 const updateTagLimiter = byRequester(HOUR, { account: 300, visitor: 120 });
 const updateGroupLimiter = byRequester(HOUR, { account: 300, visitor: 120 });
 
-// Uploads, for signed-in accounts only
-const logoUploadLimiter = byRequester(HOUR, { account: 40 }, { devMax: 100 });
+// Uploads, for signed-in accounts only. What is stored costs money, so the day
+// has a limit too: 100 images, without counting the files that are refused.
+const uploadLimiters = [
+  byRequester(HOUR, { account: 40 }, {
+    devMax: 100,
+    handler: (req, res) => errorResponse(res, ERRORS.UPLOAD_HOUR_LIMIT_EXCEEDED),
+  }),
+  byRequester(24 * HOUR, { account: 100 }, {
+    skipFailedRequests: true,
+    handler: (req, res) => errorResponse(res, ERRORS.UPLOAD_DAY_LIMIT_EXCEEDED),
+  }),
+];
 
 module.exports = {
   generalLimiter,
@@ -196,7 +206,7 @@ module.exports = {
   updateRuleLimiter,
   deleteRuleLimiter,
   feedbackLimiter,
-  logoUploadLimiter,
+  uploadLimiters,
   createTagLimiter,
   updateTagLimiter,
   createGroupLimiter,

@@ -10,7 +10,7 @@ const {
   createRuleLimiter,
   updateRuleLimiter,
   deleteRuleLimiter,
-  logoUploadLimiter,
+  uploadLimiters,
 } = require("../middlewares/security");
 
 const {
@@ -85,7 +85,7 @@ router.post(
   "/:shortUrl/qr/logo",
   auth,
   authUser,
-  logoUploadLimiter,
+  uploadLimiters,
   upload.single("logo"),
   handleMulterError,
   validateRealMimeType,
@@ -105,7 +105,7 @@ router.post(
   "/:shortUrl/metadata/image",
   auth,
   authUser,
-  logoUploadLimiter,
+  uploadLimiters,
   upload.single("image"),
   handleMulterError,
   validateRealMimeType,

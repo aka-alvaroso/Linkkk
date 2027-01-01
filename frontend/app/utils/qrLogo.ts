@@ -66,7 +66,8 @@ export async function saveQrConfig(
   return result.success && result.data ? result.data : null;
 }
 
-// Key under QRCodeEditor.logoUpload for an error code of the upload endpoint
+// Key under QRCodeEditor.logoUpload and LinkMetadataEditor.imageUpload for an
+// error code of the upload endpoints
 export function uploadErrorKey(code: string | undefined): string {
   switch (code) {
     case 'INVALID_FILE_TYPE':
@@ -78,6 +79,10 @@ export function uploadErrorKey(code: string | undefined): string {
       return 'imageTooSmall';
     case 'IMAGE_TOO_LARGE':
       return 'imageTooLarge';
+    case 'UPLOAD_HOUR_LIMIT_EXCEEDED':
+      return 'hourLimit';
+    case 'UPLOAD_DAY_LIMIT_EXCEEDED':
+      return 'dayLimit';
     default:
       return 'failed';
   }

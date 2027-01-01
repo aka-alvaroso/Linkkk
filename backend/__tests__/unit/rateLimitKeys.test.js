@@ -8,8 +8,13 @@ const express = require("express");
 const request = require("supertest");
 const config = require("../../v2/config/environment");
 const { throughCloudflare } = require("../throughCloudflare");
-const { generalLimiter, rateLimitHandler, ...security } = require("../../v2/middlewares/security");
-const limiters = { ...security, ...require("../../v2/middlewares/rateLimiter") };
+const { generalLimiter, rateLimitHandler, uploadLimiters, ...security } = require("../../v2/middlewares/security");
+const limiters = {
+  ...security,
+  uploadHourLimiter: uploadLimiters[0],
+  uploadDayLimiter: uploadLimiters[1],
+  ...require("../../v2/middlewares/rateLimiter"),
+};
 
 const BY_LINK = ["passwordVerifyGlobalLimiter"];
 const BY_EMAIL = ["forgotPasswordEmailLimiter"];
@@ -37,8 +42,9 @@ app.use((req, res, next) => {
   next();
 });
 for (const [name, limiter] of Object.entries(limiters)) {
-  // 403: the password limiter only counts the failed attempts
-  app.get(`/${name}/:shortUrl`, limiter, (req, res) => res.sendStatus(403));
+  // Some only count the attempts that fail, and the images of a day the ones that don't
+  const status = name === "uploadDayLimiter" ? 200 : 403;
+  app.get(`/${name}/:shortUrl`, limiter, (req, res) => res.sendStatus(status));
 }
 
 /** How many requests the visitor has left after this one. */
@@ -48,7 +54,7 @@ const left = async (name, headers, user) => {
 };
 
 it("covers every limiter", () => {
-  expect(BY_ACCOUNT.length).toBe(17);
+  expect(BY_ACCOUNT.length).toBe(18);
 });
 
 describe.each([...ALWAYS_BY_VISITOR, ...BY_ACCOUNT])("%s, without a session", (name) => {

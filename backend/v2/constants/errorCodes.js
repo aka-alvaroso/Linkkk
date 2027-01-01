@@ -322,6 +322,20 @@ const ERRORS = {
     statusCode: 400,
     retryable: false,
   },
+  UPLOAD_HOUR_LIMIT_EXCEEDED: {
+    code: 'UPLOAD_HOUR_LIMIT_EXCEEDED',
+    message: 'You have uploaded too many images in the last hour. Try again later',
+    userMessage: 'You have uploaded too many images in the last hour. Try again later',
+    statusCode: 429,
+    retryable: true,
+  },
+  UPLOAD_DAY_LIMIT_EXCEEDED: {
+    code: 'UPLOAD_DAY_LIMIT_EXCEEDED',
+    message: 'You have reached the limit of 100 images a day. Try again tomorrow',
+    userMessage: 'You have reached the limit of 100 images a day. Try again tomorrow',
+    statusCode: 429,
+    retryable: true,
+  },
   UPLOAD_FAILED: {
     code: 'UPLOAD_FAILED',
     message: 'Upload failed',
