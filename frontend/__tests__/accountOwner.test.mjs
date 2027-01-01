@@ -37,7 +37,8 @@ test('coming back from the provider says what was confirmed, and where', () => {
   assert.deepEqual(readConfirmation('?confirmed=0&action=delete'), { action: 'delete', tab: 'danger', ok: false, message: 'toastNotConfirmed' });
   assert.equal(readConfirmation('?confirmed=canceled&action=email').message, 'toastConfirmCanceled');
   assert.equal(readConfirmation('?confirmed=expired').message, 'toastConfirmExpired');
-  for (const result of ['canceled', 'expired', 'other', 'constructor']) {
+  assert.equal(readConfirmation('?confirmed=limited&action=email').message, 'toastTooManyAttempts');
+  for (const result of ['canceled', 'expired', 'limited', 'other', 'constructor']) {
     const { ok, message } = readConfirmation(`?confirmed=${result}&action=email`);
     assert.equal(ok, false);
     for (const locale of ['es', 'en']) assert.ok(messages(locale)[message], `${locale} ${message}`);

@@ -13,10 +13,9 @@ const {
 } = require("../validators/auth");
 const { hashPassword, passwordChangeCutoff } = require("../utils/password");
 const { sendPasswordResetEmail } = require("../services/emailService");
+const { ACTIONS, returnedConfirmation, backToSettings } = require("../utils/confirmationPages");
 const {
-  ACTIONS,
   startConfirmation,
-  returnedConfirmation,
   startedConfirmation,
   finishConfirmation,
   forgetStart,
@@ -1013,10 +1012,6 @@ const githubCallback = async (req, res) => {
 };
 
 const oauthServices = { google: googleOAuthService, github: githubOAuthService };
-
-// "1" when confirmed; "canceled", "expired" or "0" for the rest
-const backToSettings = (res, result, action) =>
-  res.redirect(`${config.frontend.url}/settings?confirmed=${result}${action ? `&action=${action}` : ""}`);
 
 /**
  * GET /auth/oauth/confirm?action=email|password|delete

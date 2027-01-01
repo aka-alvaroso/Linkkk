@@ -1,6 +1,7 @@
 const rateLimit = require("express-rate-limit");
 const { errorResponse } = require("../utils/response");
 const ERRORS = require("../constants/errorCodes");
+const { limitConfirmation } = require("../utils/confirmationPages");
 const config = require("../config/environment");
 const { visitorKey } = require("../utils/clientIp");
 
@@ -158,7 +159,7 @@ const oauthLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: visitorKey,
-  handler: rateLimitHandler,
+  handler: limitConfirmation(rateLimitHandler),
 });
 
 // Rule CRUD operation limiters

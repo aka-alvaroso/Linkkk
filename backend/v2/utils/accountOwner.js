@@ -5,7 +5,7 @@
  * With a password, the password. Without one, having just signed in again with
  * the Google or GitHub of the account, which leaves a confirmation in a cookie of
  * its own: the session never carries it, so having the session doesn't help. It is
- * asked for one of these actions, and serves for no other.
+ * asked for one action (see confirmationPages.js), and serves for no other.
  */
 
 const crypto = require("crypto");
@@ -16,8 +16,6 @@ const ERRORS = require("../constants/errorCodes");
 const { verifyWithRotation } = require("./jwtSecrets");
 const { comparePassword } = require("./password");
 const { createQuota } = require("./quota");
-
-const ACTIONS = ["email", "password", "delete"];
 
 const CONFIRMATION_MS = 5 * 60 * 1000;
 const START_MS = 10 * 60 * 1000;
@@ -66,17 +64,6 @@ const startConfirmation = (res, user, action) => {
     maxAge: START_MS,
   });
   return state;
-};
-
-/**
- * Whether the browser comes back from confirming and not from signing in. Only the
- * address says it, which proves nothing: it just decides the page to go back to.
- * @returns {{ action?: string } | null}
- */
-const returnedConfirmation = (req) => {
-  const [, asked] = /^confirm\.([^.]*)\./.exec(String(req.query.state)) || [];
-  if (asked === undefined) return null;
-  return { action: ACTIONS.find((action) => action === asked) };
 };
 
 /**
@@ -162,9 +149,7 @@ const checkOwner = async (req, actions) => {
 };
 
 module.exports = {
-  ACTIONS,
   startConfirmation,
-  returnedConfirmation,
   startedConfirmation,
   finishConfirmation,
   forgetStart,

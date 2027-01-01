@@ -11,6 +11,7 @@ const RESULTS: Record<string, string> = {
   "1": "toastConfirmed",
   canceled: "toastConfirmCanceled",
   expired: "toastConfirmExpired",
+  limited: "toastTooManyAttempts",
 };
 
 /** What the server says in the address when coming back from Google or GitHub */
