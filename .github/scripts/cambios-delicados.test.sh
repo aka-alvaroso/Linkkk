@@ -56,6 +56,10 @@ backend/v2/controllers/auth.js
 backend/v2/controllers/user.js
 backend/v2/controllers/domain.js
 backend/v2/controllers/subscription.js
+backend/v2/controllers/link.js
+backend/v2/controllers/linkRules.js
+backend/v2/utils/linkRulesEngine.js
+backend/v2/utils/visitLimit.js
 backend/v2/middlewares/nuevo.js
 backend/v2/middlewares/ñ/nuevo archivo.js
 backend/v2/routers/link.js
@@ -70,8 +74,8 @@ while IFS= read -r f; do caso "no pide: $f" ok <<<"mkdir -p \"\$(dirname '$f')\"
 README.md
 backend/Caddyfile
 backend/__tests__/auth.test.js
-backend/v2/controllers/link.js
-backend/v2/controllers/linkRules.js
+backend/v2/controllers/tag.js
+backend/v2/services/telegramService.js
 backend/v2/controllers/auth.js.md
 backend/v2/routersViejos.js
 frontend/app/page.tsx
@@ -103,6 +107,11 @@ evento unlabeled delicado-revisado para
 evento unlabeled documentation para
 evento synchronize '' para
 evento edited '' para
+
+# Quien ponga la etiqueta tiene que saber qué commit se ha revisado
+aviso=$(ACTION=synchronize LABEL='' bash "$here/cambios-delicados.sh" "$base" HEAD || true)
+if [[ $aviso == *"solo se pone después de una revisión que nombre este commit exacto: $(git rev-parse HEAD)"* ]]; then echo 'bien  el mensaje pide una revisión del commit exacto'
+else echo 'MAL   el mensaje no pide una revisión del commit exacto'; failed=1; fi
 
 # Cambiar la rama de destino es "edited": los dos flujos tienen que repetirse
 for flujo in cambios-delicados pruebas; do

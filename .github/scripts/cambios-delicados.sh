@@ -26,8 +26,11 @@ LIST=(
   # Pagos
   backend/v2/controllers/subscription.js
   backend/v2/services/stripe.js
-  # Imágenes, avisos y destinos
-  backend/v2/services/{cloudinary,emailService,telegramService,safeBrowsing}.js
+  # Enlaces: a dónde llevan, sus reglas y su límite de visitas
+  backend/v2/controllers/{link,linkRules}.js
+  backend/v2/utils/{linkRulesEngine,visitLimit}.js
+  # Imágenes, correo y destinos
+  backend/v2/services/{cloudinary,emailService,safeBrowsing}.js
   backend/v2/utils/webhookValidator.js
   backend/v2/controllers/domain.js
 )
@@ -89,11 +92,12 @@ if ((${#sensitive[@]} == 0)); then
   exit 0
 fi
 
-echo 'Cambios delicados (cuentas, accesos, pagos, avisos, base de datos, dependencias, configuración o la propia puerta):'
+echo 'Cambios delicados (cuentas, accesos, pagos, enlaces, correo, base de datos, dependencias, configuración o la propia puerta):'
 printf '%q\n' "${sensitive[@]}"
 if [[ ${ACTION:-} == labeled && ${LABEL:-} == delicado-revisado ]]; then
   echo 'Revisado: se acaba de poner la etiqueta delicado-revisado.'
   exit 0
 fi
-echo 'Falta la revisión. Después de revisarlo, pon la etiqueta delicado-revisado (si ya está, quítala y vuelve a ponerla).'
+echo "Falta la revisión. La etiqueta delicado-revisado solo se pone después de una revisión que nombre este commit exacto: $(git rev-parse "$HEAD")"
+echo 'Si la etiqueta ya está puesta, quítala y vuelve a ponerla después de esa revisión.'
 exit 1
