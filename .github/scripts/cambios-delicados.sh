@@ -19,10 +19,10 @@ LIST=(
   backend/v2/controllers/{auth,user}.js
   backend/v2/validators/{auth,user}.js
   backend/v2/services/{googleOAuth,githubOAuth}.js
-  backend/v2/utils/{password,jwtSecrets}.js
+  backend/v2/utils/{password,jwtSecrets,accountOwner}.js
   # Accesos y límites
   backend/v2/{middlewares,routers}/
-  backend/v2/utils/{clientIp,limits}.js
+  backend/v2/utils/{clientIp,limits,requester,quota,passwordAttempts,imageQuota}.js
   # Pagos
   backend/v2/controllers/subscription.js
   backend/v2/services/stripe.js
@@ -33,10 +33,6 @@ LIST=(
   backend/v2/services/{cloudinary,emailService,safeBrowsing}.js
   backend/v2/utils/webhookValidator.js
   backend/v2/controllers/domain.js
-)
-# Llegan con cambios que aún no están unidos: piden la etiqueta, pero pueden no existir
-SOON=(
-  backend/v2/utils/{accountOwner,requester,quota,passwordAttempts,imageQuota}.js
 )
 if [[ $1 == --lista ]]; then printf '%s\n' "${LIST[@]}"; exit; fi
 
@@ -55,7 +51,7 @@ schedules() {
 
 listed() {
   local entry
-  for entry in "${LIST[@]}" "${SOON[@]}"; do
+  for entry in "${LIST[@]}"; do
     if [[ $1 == "${entry%/}" || ( $entry == */ && $1 == "$entry"* ) ]]; then return 0; fi
   done
   return 1

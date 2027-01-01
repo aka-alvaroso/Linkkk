@@ -67,7 +67,11 @@ backend/v2/services/cloudinary.js
 backend/v2/services/safeBrowsing.js
 backend/v2/services/stripe.js
 backend/v2/utils/clientIp.js
+backend/v2/utils/accountOwner.js
+backend/v2/utils/requester.js
 backend/v2/utils/quota.js
+backend/v2/utils/passwordAttempts.js
+backend/v2/utils/imageQuota.js
 backend/v2/utils/webhookValidator.js
 LISTA
 while IFS= read -r f; do caso "no pide: $f" ok <<<"mkdir -p \"\$(dirname '$f')\"; echo a > '$f'"; done <<'LISTA'
@@ -126,6 +130,7 @@ if [[ -s $repo/.git/lista && -z $falta ]]; then echo 'bien  toda la lista existe
 else echo 'MAL   en la lista de cambios-delicados.sh hay archivos que ya no existen:'; printf '%s\n' "$falta"; failed=1; fi
 while IFS= read -r f; do if [[ $f == */ ]]; then mkdir -p "$repo/copia/$f"; else mkdir -p "$repo/copia/$(dirname "$f")"; echo a > "$repo/copia/$f"; fi; done < "$repo/.git/lista"
 mv "$repo/copia/backend/v2/services/stripe.js" "$repo/copia/backend/v2/services/pagos.js"; mv "$repo/copia/backend/v2/routers" "$repo/copia/backend/v2/rutas"
-if [[ $(faltan "$repo/copia" | sort | tr '\n' ' ') == 'backend/v2/routers/ backend/v2/services/stripe.js ' ]]; then echo 'bien  se nota un archivo o una carpeta con otro nombre'
+rm -f "$repo"/copia/backend/v2/utils/{accountOwner,requester,quota,passwordAttempts,imageQuota}.js
+if [[ $(faltan "$repo/copia" | sort | tr '\n' ' ') == 'backend/v2/routers/ backend/v2/services/stripe.js backend/v2/utils/accountOwner.js backend/v2/utils/imageQuota.js backend/v2/utils/passwordAttempts.js backend/v2/utils/quota.js backend/v2/utils/requester.js ' ]]; then echo 'bien  se nota un archivo o una carpeta con otro nombre'
 else echo 'MAL   no se nota un archivo o una carpeta con otro nombre'; failed=1; fi
 exit "$failed"
