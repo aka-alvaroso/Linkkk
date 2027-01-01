@@ -6,7 +6,7 @@ repo=$(mktemp -d); trap 'rm -rf "$repo"' EXIT
 cd "$repo"
 git init -q; git config user.name prueba; git config user.email prueba@example.com; git config core.autocrlf false; git config core.symlinks false
 M=backend/v2/prisma/migrations
-mkdir -p $M/1_vieja backend/v2/jobs src
+mkdir -p $M/1_vieja backend/v2/jobs backend/v2/controllers src; echo viejo > backend/v2/controllers/auth.js
 echo 'SELECT 1;' > $M/1_vieja/migration.sql; echo a > src/a.js; echo a > backend/v2/jobs/a.js
 echo 'require("node-cron")' > backend/v2/otra.js
 git add .; git commit -qm base; base=$(git rev-parse HEAD)
@@ -46,6 +46,39 @@ done
 caso 'tarea programada en otra carpeta' label <<<"mkdir -p 'backend/v2/ñ'; echo 'require(\"node-cron\")' > 'backend/v2/ñ/x.js'"
 caso 'tarea programada que se borra' label <<<'rm backend/v2/otra.js'
 caso 'node-cron solo en una prueba' ok <<<'mkdir -p backend/__tests__; echo "node-cron" > backend/__tests__/x.js'
+while IFS= read -r f; do caso "pide: $f" label <<<"mkdir -p \"\$(dirname '$f')\"; echo a > '$f'"; done <<'LISTA'
+Caddyfile
+backend/pnpm-lock.yaml
+frontend/ecosystem.config.js
+backend/v2/config/environment.js
+backend/v2/prisma/schema.prisma
+backend/v2/controllers/auth.js
+backend/v2/controllers/user.js
+backend/v2/controllers/domain.js
+backend/v2/controllers/subscription.js
+backend/v2/middlewares/nuevo.js
+backend/v2/middlewares/ñ/nuevo archivo.js
+backend/v2/routers/link.js
+backend/v2/services/cloudinary.js
+backend/v2/services/safeBrowsing.js
+backend/v2/services/stripe.js
+backend/v2/utils/clientIp.js
+backend/v2/utils/quota.js
+backend/v2/utils/webhookValidator.js
+LISTA
+while IFS= read -r f; do caso "no pide: $f" ok <<<"mkdir -p \"\$(dirname '$f')\"; echo a > '$f'"; done <<'LISTA'
+README.md
+backend/Caddyfile
+backend/__tests__/auth.test.js
+backend/v2/controllers/link.js
+backend/v2/controllers/linkRules.js
+backend/v2/controllers/auth.js.md
+backend/v2/routersViejos.js
+frontend/app/page.tsx
+LISTA
+caso 'archivo de la lista que se borra' label <<<'rm backend/v2/controllers/auth.js'
+caso 'archivo de la lista que sale con otro nombre' label <<<'git mv backend/v2/controllers/auth.js src/auth.js'
+caso 'carpeta de la lista que pasa a ser un enlace' label <<<'h=$(printf ../../x | git hash-object -w --stdin); git update-index --add --cacheinfo "120000,$h,backend/v2/routers"; git checkout -q -- backend/v2/routers'
 caso 'flujo nuevo' label <<<'mkdir -p .github/workflows; echo a > .github/workflows/x.yml'
 caso 'pull_request_target' never <<<'mkdir -p .github/workflows; echo "on: pull_request_target" > .github/workflows/x.yml'
 for f in .gitleaks.toml .gitleaksignore .gitattributes src/.gitattributes; do caso "$f" label <<<"echo a > $f"; done
@@ -76,4 +109,14 @@ for flujo in cambios-delicados pruebas; do
   if grep -qE '^    types: \[.*\bedited\b.*\]' "$here/../workflows/$flujo.yml"; then echo "bien  $flujo.yml se repite con edited"
   else echo "MAL   $flujo.yml no se repite con edited"; failed=1; fi
 done
+# Si un archivo de la lista se borra o cambia de nombre, dejaría de pedir revisión sin avisar
+bash "$here/cambios-delicados.sh" --lista > "$repo/.git/lista"
+faltan() { local f; while IFS= read -r f; do [[ -e $1/$f ]] || echo "$f"; done < "$repo/.git/lista"; }
+falta=$(faltan "$here/../..")
+if [[ -s $repo/.git/lista && -z $falta ]]; then echo 'bien  toda la lista existe'
+else echo 'MAL   en la lista de cambios-delicados.sh hay archivos que ya no existen:'; printf '%s\n' "$falta"; failed=1; fi
+while IFS= read -r f; do if [[ $f == */ ]]; then mkdir -p "$repo/copia/$f"; else mkdir -p "$repo/copia/$(dirname "$f")"; echo a > "$repo/copia/$f"; fi; done < "$repo/.git/lista"
+mv "$repo/copia/backend/v2/services/stripe.js" "$repo/copia/backend/v2/services/pagos.js"; mv "$repo/copia/backend/v2/routers" "$repo/copia/backend/v2/rutas"
+if [[ $(faltan "$repo/copia" | sort | tr '\n' ' ') == 'backend/v2/routers/ backend/v2/services/stripe.js ' ]]; then echo 'bien  se nota un archivo o una carpeta con otro nombre'
+else echo 'MAL   no se nota un archivo o una carpeta con otro nombre'; failed=1; fi
 exit "$failed"

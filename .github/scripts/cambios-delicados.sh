@@ -1,8 +1,41 @@
 #!/usr/bin/env bash
-# Uso: cambios-delicados.sh <base> <cambio>
+# Uso: cambios-delicados.sh <base> <cambio>   o   cambios-delicados.sh --lista
 # ACTION y LABEL son el evento de GitHub y la etiqueta que se acaba de poner.
 # Siempre se ejecuta la versión de la rama de destino, no la del propio cambio.
 set -euo pipefail
+
+# Con / al final, la carpeta entera. Si un archivo cambia de nombre hay que cambiarlo
+# aquí en el mismo PR: la prueba falla mientras falte alguno
+LIST=(
+  # Dependencias, arranque y configuración
+  Caddyfile
+  backend/{package.json,pnpm-lock.yaml,pnpm-workspace.yaml,.npmrc,ecosystem.config.js,jest.config.js,v2.js}
+  frontend/{package.json,pnpm-lock.yaml,pnpm-workspace.yaml,.npmrc,ecosystem.config.js}
+  backend/v2/config/environment.js
+  # Base de datos y tareas programadas
+  backend/v2/prisma/schema.prisma
+  backend/v2/{jobs,scripts}/
+  # Cuentas
+  backend/v2/controllers/{auth,user}.js
+  backend/v2/validators/{auth,user}.js
+  backend/v2/services/{googleOAuth,githubOAuth}.js
+  backend/v2/utils/{password,jwtSecrets}.js
+  # Accesos y límites
+  backend/v2/{middlewares,routers}/
+  backend/v2/utils/{clientIp,limits}.js
+  # Pagos
+  backend/v2/controllers/subscription.js
+  backend/v2/services/stripe.js
+  # Imágenes, avisos y destinos
+  backend/v2/services/{cloudinary,emailService,telegramService,safeBrowsing}.js
+  backend/v2/utils/webhookValidator.js
+  backend/v2/controllers/domain.js
+)
+# Llegan con cambios que aún no están unidos: piden la etiqueta, pero pueden no existir
+SOON=(
+  backend/v2/utils/{accountOwner,requester,quota,passwordAttempts,imageQuota}.js
+)
+if [[ $1 == --lista ]]; then printf '%s\n' "${LIST[@]}"; exit; fi
 
 BASE=$(git merge-base "$1" "$2")
 HEAD=$2
@@ -17,6 +50,14 @@ schedules() {
   git grep -qF node-cron "$BASE" -- ":(literal)$1" || git grep -qF node-cron "$HEAD" -- ":(literal)$1"
 }
 
+listed() {
+  local entry
+  for entry in "${LIST[@]}" "${SOON[@]}"; do
+    if [[ $1 == "${entry%/}" || ( $entry == */ && $1 == "$entry"* ) ]]; then return 0; fi
+  done
+  return 1
+}
+
 # -z: nombres tal cual, también con ñ, espacios o saltos de línea
 git diff -z --no-renames --name-status "$BASE" "$HEAD" > "$changes"
 while IFS= read -r -d '' status && IFS= read -r -d '' file; do
@@ -27,9 +68,8 @@ while IFS= read -r -d '' status && IFS= read -r -d '' file; do
       if [[ $status == A ]] && ! git cat-file -e "$BASE:$MIGRATIONS/${folder%%/*}" 2>/dev/null; then sensitive+=("$file")
       else existing+=("$file"); fi ;;
     .github | .github/* | .gitleaks.toml | .gitleaksignore | .gitattributes | */.gitattributes) sensitive+=("$file") ;;
-    backend/package.json | frontend/package.json | backend/jest.config.js | backend/v2.js) sensitive+=("$file") ;;
-    backend/v2/utils/limits* | backend/v2/jobs | backend/v2/jobs/*) sensitive+=("$file") ;;
-    *) if schedules "$file"; then sensitive+=("$file"); fi ;;
+    backend/v2/utils/limits*) sensitive+=("$file") ;;
+    *) if listed "$file" || schedules "$file"; then sensitive+=("$file"); fi ;;
   esac
 done < "$changes"
 
@@ -49,7 +89,7 @@ if ((${#sensitive[@]} == 0)); then
   exit 0
 fi
 
-echo 'Cambios delicados (migraciones, límites, tareas programadas, arranque, package.json o la propia puerta):'
+echo 'Cambios delicados (cuentas, accesos, pagos, avisos, base de datos, dependencias, configuración o la propia puerta):'
 printf '%q\n' "${sensitive[@]}"
 if [[ ${ACTION:-} == labeled && ${LABEL:-} == delicado-revisado ]]; then
   echo 'Revisado: se acaba de poner la etiqueta delicado-revisado.'
