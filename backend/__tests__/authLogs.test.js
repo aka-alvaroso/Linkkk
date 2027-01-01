@@ -104,6 +104,20 @@ describe('Logs of the account', () => {
   });
 
   describe.each([['google', 'Google'], ['github', 'GitHub']])('with %s', (provider, name) => {
+    // The OAuth sign-ins create accounts named after the provider's data, not test_*,
+    // so the global cleanup misses them. Remove them before and after, even if a test fails.
+    const removeOAuthAccounts = () =>
+      prisma.user.deleteMany({
+        where: {
+          OR: [
+            { oauthProvider: provider, oauthId: { in: [`log_${provider}`, `log_${provider}_2`] } },
+            { email: { in: [`log_${provider}@test.com`, `log_${provider}_2@test.com`] } },
+          ],
+        },
+      });
+    beforeAll(removeOAuthAccounts);
+    afterAll(removeOAuthAccounts);
+
     const signIn = (account) => {
       services[provider].exchangeCodeForToken.mockResolvedValue({ access_token: 'x' });
       services[provider].getUserInfo.mockResolvedValue({ name: 'log_someone', login: 'log_someone', ...account });
