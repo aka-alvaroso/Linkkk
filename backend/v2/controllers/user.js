@@ -1,9 +1,10 @@
 const prisma = require("../prisma/client");
 const { updateUserSchema } = require("../validators/user");
-const bcryptjs = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const config = require("../config/environment");
-const { passwordChangeCutoff } = require("../utils/password");
+const { hashPassword, passwordChangeCutoff } = require("../utils/password");
+const { checkOwner, forgetConfirmation } = require("../utils/accountOwner");
+const { noticeEmailChanged, noticePasswordChanged } = require("../utils/accountNotices");
 const stripeService = require("../services/stripe");
 
 const { successResponse, errorResponse } = require("../utils/response");
@@ -11,7 +12,7 @@ const ERRORS = require("../constants/errorCodes");
 
 const updateUser = async (req, res) => {
   const user = req.user;
-  const { email, username, password, currentPassword } = req.body;
+  const { email, username, password } = req.body;
 
   const validate = updateUserSchema.safeParse(req.body);
 
@@ -27,43 +28,32 @@ const updateUser = async (req, res) => {
   }
 
   try {
-    let passwordCutoff = null;
+    let sessionCutoff = null;
+    let owner = { where: { id: user.id } };
 
     // SECURITY: Explicitly build update object with only allowed fields (prevents Mass Assignment)
     const updateData = {};
 
-    if (email !== undefined) updateData.email = validate.data.email;
+    // The web may send the email as it was: that changes nothing
+    const newEmail = validate.data.email !== user.email ? validate.data.email : undefined;
+    if (newEmail !== undefined) updateData.email = newEmail;
     if (username !== undefined) updateData.username = validate.data.username;
-    if (password !== undefined) {
-      // SECURITY: changing the password requires knowing the current one, so
-      // an unattended open session is not enough to take the account over.
-      // Accounts created through OAuth have no password yet and may set one.
-      const stored = await prisma.user.findUnique({
-        where: { id: user.id },
-        select: { password: true },
-      });
 
-      if (stored?.password) {
-        if (!currentPassword) {
-          return errorResponse(res, ERRORS.CURRENT_PASSWORD_REQUIRED);
-        }
-        const matches = await bcryptjs.compare(currentPassword, stored.password);
-        if (!matches) {
-          return errorResponse(res, ERRORS.CURRENT_PASSWORD_INVALID);
-        }
+    // SECURITY: an open session is not enough to change what signs in to the account
+    if (newEmail !== undefined || password !== undefined) {
+      owner = await checkOwner(req);
+      if (owner.error) return errorResponse(res, owner.error);
+
+      if (password !== undefined) {
+        updateData.password = await hashPassword(validate.data.password);
       }
-
-      // SECURITY: Use bcrypt with 12 rounds (OWASP recommendation)
-      updateData.password = await bcryptjs.hash(validate.data.password, 12);
       // Signs out every other session (see middlewares/auth.js)
-      passwordCutoff = passwordChangeCutoff();
-      updateData.passwordChangedAt = passwordCutoff.date;
+      sessionCutoff = passwordChangeCutoff();
+      updateData.passwordChangedAt = sessionCutoff.date;
     }
 
-    const updatedUser = await prisma.user.update({
-      where: {
-        id: user.id,
-      },
+    const update = {
+      where: owner.where,
       data: updateData,
       select: {
         id: true,
@@ -72,12 +62,23 @@ const updateUser = async (req, res) => {
         createdAt: true,
         // Don't return password or apiKey
       },
-    });
+    };
+    // The recovery links were sent to the address that is leaving
+    const [updatedUser] = await prisma.$transaction([
+      prisma.user.update(update),
+      ...(newEmail !== undefined
+        ? [prisma.passwordResetToken.deleteMany({ where: { userId: user.id } })]
+        : []),
+    ]);
 
-    if (passwordCutoff) {
+    if (sessionCutoff) {
+      forgetConfirmation(res);
+      if (newEmail !== undefined) noticeEmailChanged(user.id, owner.email, newEmail);
+      if (password !== undefined) noticePasswordChanged(user.id, owner.email);
+
       // Keep this browser signed in: its old token is no longer accepted.
       // `iat` is set to the cut-off itself so the new token is not older than it.
-      const token = jwt.sign({ id: user.id, iat: passwordCutoff.seconds }, config.security.jwt.authSecret, {
+      const token = jwt.sign({ id: user.id, iat: sessionCutoff.seconds }, config.security.jwt.authSecret, {
         expiresIn: config.security.jwt.authExpiresIn,
         algorithm: "HS256",
         issuer: "linkkk-api",
@@ -100,6 +101,8 @@ const updateUser = async (req, res) => {
       if (error.meta.target.includes("email"))
         return errorResponse(res, ERRORS.EMAIL_EXISTS);
     }
+    // Somebody changed the account meanwhile, which closed this session
+    if (error.code === "P2025") return errorResponse(res, ERRORS.UNAUTHORIZED);
     return errorResponse(res, ERRORS.INTERNAL_ERROR);
   }
 };
@@ -129,6 +132,9 @@ const deleteUser = async (req, res) => {
   const user = req.user;
 
   try {
+    const owner = await checkOwner(req);
+    if (owner.error) return errorResponse(res, owner.error);
+
     // Stop billing before the account (and its subscription row) disappears.
     // If Stripe fails we abort: deleting the user now would leave an active
     // subscription that keeps charging with nobody able to cancel it.
@@ -143,22 +149,15 @@ const deleteUser = async (req, res) => {
       );
     }
 
-    // Delete all links first (if not using cascade delete)
-    await prisma.link.deleteMany({
-      where: {
-        userId: user.id,
-      },
-    });
-
-    // Delete the user
-    await prisma.user.delete({
-      where: {
-        id: user.id,
-      },
-    });
+    // Together: the links stay if the account can't be deleted
+    await prisma.$transaction([
+      prisma.link.deleteMany({ where: { userId: user.id } }),
+      prisma.user.delete({ where: owner.where }),
+    ]);
 
     // Clear the authentication cookie
     res.clearCookie("token");
+    forgetConfirmation(res);
 
     return res.status(200).json({
       success: true,
@@ -166,6 +165,7 @@ const deleteUser = async (req, res) => {
       message: "User account deleted successfully",
     });
   } catch (error) {
+    if (error.code === "P2025") return errorResponse(res, ERRORS.UNAUTHORIZED);
     return errorResponse(res, ERRORS.INTERNAL_ERROR);
   }
 };

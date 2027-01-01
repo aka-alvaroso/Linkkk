@@ -10,7 +10,8 @@ const config = require("../config/environment");
 /**
  * Loads the user a verified auth token belongs to.
  * Throws when the token was issued before the user's last password change
- * (changing or resetting a password signs every older session out) or when
+ * (changing or resetting a password, or changing the email, signs every older
+ * session out) or when
  * the account is banned (every session stops working at once).
  */
 const loadSessionUser = async (decoded) => {
@@ -24,12 +25,14 @@ const loadSessionUser = async (decoded) => {
       createdAt: true,
       passwordChangedAt: true,
       blockedAt: true,
+      password: true,
+      oauthProvider: true,
     },
   });
 
   if (!user) return user;
 
-  const { passwordChangedAt, blockedAt, ...sessionUser } = user;
+  const { passwordChangedAt, blockedAt, password, ...sessionUser } = user;
   if (blockedAt) {
     throw new Error("Account is blocked");
   }
@@ -41,7 +44,8 @@ const loadSessionUser = async (decoded) => {
     throw new Error("Token issued before the last password change");
   }
 
-  return sessionUser;
+  // What the settings have to ask for. The password itself never leaves here
+  return { ...sessionUser, hasPassword: !!password };
 };
 
 // Must be authenticated as user or guest
@@ -73,6 +77,7 @@ const auth = async (req, res, next) => {
       });
 
       req.user = await loadSessionUser(userDecoded);
+      req.sessionIssuedAt = userDecoded.iat;
     } catch (error) {
       // Token invalid or expired - log but don't throw
       // We check req.user later, so just leave it undefined

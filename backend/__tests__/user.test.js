@@ -22,6 +22,7 @@ describe("User Operations", () => {
         .set("Cookie", `token=${token}`)
         .send({
           email: newEmail,
+          currentPassword: "Test123!",
         })
         .expect(200);
 
@@ -277,6 +278,7 @@ describe("User Operations", () => {
         .set("Cookie", `token=${token}`)
         .send({
           email: `updated_${timestamp}@example.com`,
+          currentPassword: "Test123!",
         })
         .expect(200);
 
@@ -373,6 +375,7 @@ describe("User Operations", () => {
       const response = await request(app)
         .delete("/user")
         .set("Cookie", `token=${token}`)
+        .send({ currentPassword: "Test123!" })
         .expect(200);
 
       expect(response.body.success).toBe(true);
@@ -408,6 +411,7 @@ describe("User Operations", () => {
       const response = await request(app)
         .delete("/user")
         .set("Cookie", `token=${token}`)
+        .send({ currentPassword: "Test123!" })
         .expect(200);
 
       expect(response.body.success).toBe(true);

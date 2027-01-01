@@ -776,10 +776,20 @@
     "tabDomains": "Dominios",
     "planFreeName": "Gratis",
     "currentPassword": "Contraseña actual",
-    "currentPasswordHint": "Si entraste con Google o GitHub y aún no tienes contraseña, déjalo en blanco.",
     "forgotPasswordLink": "¿La has olvidado?",
-    "toastCurrentPasswordRequired": "Escribe tu contraseña actual para cambiarla",
-    "toastCurrentPasswordInvalid": "La contraseña actual no es correcta"
+    "toastCurrentPasswordRequired": "Escribe tu contraseña actual",
+    "toastCurrentPasswordInvalid": "La contraseña actual no es correcta",
+    "toastConfirmationRequired": "Confirma primero que eres tú",
+    "toastTooManyAttempts": "Demasiados intentos. Espera 15 minutos y vuelve a probar",
+    "toastEmailTaken": "Ese correo ya lo usa otra cuenta",
+    "toastConfirmed": "Confirmado. Tienes 5 minutos para hacer el cambio",
+    "toastNotConfirmed": "No se ha podido confirmar. Usa la misma cuenta con la que entras en Linkkk",
+    "ownerReasonEmail": "Te la pedimos para cambiar el correo.",
+    "ownerReasonPassword": "Te la pedimos para cambiar la contraseña.",
+    "ownerReasonDelete": "Te la pedimos para eliminar la cuenta.",
+    "ownerConfirmReason": "Tu cuenta no tiene contraseña. Confirma con {provider} que eres tú antes de hacer el cambio.",
+    "ownerConfirm": "Confirmar con {provider}",
+    "ownerConfirmed": "Confirmado con {provider}. Ya puedes hacer el cambio."
   },
   "CustomDomains": {
     "title": "Dominio personalizado",

@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { accountErrorKey, needsProvider, providerName } from '../app/utils/accountOwner.ts';
+
+const messages = (locale) =>
+  JSON.parse(readFileSync(new URL(`../messages/${locale}.json`, import.meta.url), 'utf8')).SettingsPage;
+
+test('every refusal of the server has its own message in both languages', () => {
+  const refusals = [
+    { status: 400, code: 'CURRENT_PASSWORD_REQUIRED' },
+    { status: 400, code: 'CURRENT_PASSWORD_INVALID' },
+    { status: 403, code: 'ACCOUNT_CONFIRMATION_REQUIRED' },
+    { status: 429, code: 'RATE_LIMIT_EXCEEDED' },
+    { status: 409, code: 'EMAIL_EXISTS' },
+  ];
+  const keys = refusals.map(accountErrorKey);
+  assert.equal(new Set(keys).size, refusals.length);
+  for (const locale of ['es', 'en']) for (const key of keys) assert.ok(messages(locale)[key], `${locale} ${key}`);
+});
+
+test('anything else has none', () => {
+  for (const error of [null, new Error('x'), { status: 500, code: 'INTERNAL_ERROR' }, { status: 403 }]) {
+    assert.equal(accountErrorKey(error), null);
+  }
+});
+
+test('only an account known to have no password goes to its provider', () => {
+  assert.equal(needsProvider({ hasPassword: false }), true);
+  for (const user of [{ hasPassword: true }, {}, null]) assert.equal(needsProvider(user), false);
+  assert.deepEqual(['github', 'google'].map(providerName), ['GitHub', 'Google']);
+});
+
+test('the settings say the same things in both languages', () => {
+  assert.deepEqual(Object.keys(messages('es')).sort(), Object.keys(messages('en')).sort());
+});
