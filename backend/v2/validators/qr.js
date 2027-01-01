@@ -85,7 +85,7 @@ const qrConfigSchema = z.object({
     .nullable(),
   logoSize: z
     .number()
-    .min(0.1, "Logo size must be at least 0.1")
+    .min(0.15, "Logo size must be at least 0.15")
     .max(0.4, "Logo size must be at most 0.4")
     .optional(),
   dotsStyle: z.enum(["square", "rounded", "dots"]).optional(),

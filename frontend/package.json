@@ -7,7 +7,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start -p 3001 -H 127.0.0.1",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "node --test \"__tests__/*.test.mjs\""
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
