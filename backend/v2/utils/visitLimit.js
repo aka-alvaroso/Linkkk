@@ -5,9 +5,9 @@
  * up: some rule with an `access_count` condition redirects, blocks or asks for
  * a password. Rules that only notify don't make a limit.
  *
- * On those links clicks and QR scans add up, and a visit is counted before the
- * destination is handed out, by a single UPDATE that only succeeds while the
- * total is still in the range the decision was made for.
+ * Every rule sees clicks and QR scans added up. On links with a limit a visit
+ * is also counted before the destination is handed out, by a single UPDATE that
+ * only succeeds while the total is still in the range the decision was made for.
  */
 
 const prisma = require("../prisma/client");
@@ -42,11 +42,19 @@ const closeForGood = (rule) =>
         ),
       };
 
+/**
+ * Rules that only notify and whose number was already behind because of the
+ * scans made before these counted: they go on seeing clicks (`countsScans`).
+ */
+const keepCountingClicks = (rule, clicks) =>
+  rule.countsScans === false && !decidesDestination(rule) ? { ...rule, accessCount: clicks } : rule;
+
 /** The link as its rules have to see it: `accessCount` is the total of visits. */
-const withTotalVisits = (link) =>
-  hasVisitLimit(link)
-    ? { ...link, accessCount: link.accessCount + link.scanCount, rules: link.rules.map(closeForGood) }
-    : link;
+const withTotalVisits = (link) => ({
+  ...link,
+  accessCount: link.accessCount + link.scanCount,
+  rules: (link.rules || []).map((rule) => keepCountingClicks(closeForGood(rule), link.accessCount)),
+});
 
 /** The totals at which some condition starts or stops matching. */
 const turningPoints = (rules) =>
@@ -90,7 +98,7 @@ const countVisit = async (linkId, source, { from, to }) => {
  * Throws if it can't be counted, so that nobody gets in without counting.
  */
 const admitVisit = async (link, source, decide) => {
-  if (!hasVisitLimit(link)) return decide(link);
+  if (!hasVisitLimit(link)) return decide(withTotalVisits(link));
 
   let current = link;
   // The total only grows, so each new attempt is past one more turning point

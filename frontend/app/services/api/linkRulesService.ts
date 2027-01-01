@@ -14,9 +14,17 @@ import {
 } from '@/app/types/linkRules';
 
 import { API_CONFIG } from '@/app/config/api';
+import { HttpError } from '@/app/utils/errors';
 import { csrfService } from './csrfService';
 
 const API_BASE_URL = API_CONFIG.BASE_URL;
+
+/** Keeps the reasons the server gives, to show them in the language of the person */
+const rejection = (
+  response: Response,
+  error: { code?: string; message?: string; validation?: Array<{ field: string; message: string }> },
+  fallback: string
+) => new HttpError(response.status, error.code || 'UNKNOWN_ERROR', error.message || fallback, false, error.validation);
 
 class LinkRulesService {
   /**
@@ -108,7 +116,7 @@ class LinkRulesService {
       const error = await response.json();
       console.error('Backend validation error:', error);
       console.error('Validation details:', JSON.stringify(error.validation, null, 2));
-      throw new Error(error.message || 'Failed to create rule');
+      throw rejection(response, error, 'Failed to create rule');
     }
 
     const data: CreateRuleResponse = await response.json();
@@ -164,7 +172,7 @@ class LinkRulesService {
       const error = await response.json();
       console.error('Backend validation error (update):', error);
       console.error('Validation details:', JSON.stringify(error.validation, null, 2));
-      throw new Error(error.message || 'Failed to update rule');
+      throw rejection(response, error, 'Failed to update rule');
     }
 
     const data: UpdateRuleResponse = await response.json();
