@@ -42,6 +42,7 @@ const KNOWN_MOUNTS = [
 // In the order of v2.js. Several have no name of their own.
 const GLOBALS = [
   'query', 'expressInit', // Express
+  'tidyHost',
   '<anonymous>', '<anonymous>', // Sentry request and tracing
   'helmetMiddleware',
   '<anonymous>', // security headers

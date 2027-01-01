@@ -7,6 +7,7 @@ const path = require("path");
 const express = require("express");
 const request = require("supertest");
 const config = require("../../v2/config/environment");
+const logger = require("../../v2/utils/logger");
 const { getClientIp, visitorKey } = require("../../v2/utils/clientIp");
 
 const EDGE = "172.70.1.1";
@@ -27,6 +28,8 @@ describe("getClientIp", () => {
     ["dev.linkkk.dev"],
     ["dev-api.linkkk.dev"],
     ["API.Linkkk.dev:443"],
+    ["api.linkkk.dev."],
+    ["API.linkkk.dev.:443"],
   ])("is the visitor Cloudflare reports on %s", async (Host) => {
     for (const edge of [EDGE, EDGE_V6]) {
       expect(await ipFor({ Host, "X-Forwarded-For": edge, "CF-Connecting-IP": VISITOR })).toBe(VISITOR);
@@ -49,6 +52,7 @@ describe("getClientIp", () => {
     ["a name with something before it", { Host: "customer.com@api.linkkk.dev", "X-Forwarded-For": EDGE }, EDGE],
     ["a name with a path before it", { Host: "customer.com/api.linkkk.dev", "X-Forwarded-For": EDGE }, EDGE],
     ["a name with something after it", { Host: "api.linkkk.dev:443@customer.com", "X-Forwarded-For": EDGE }, EDGE],
+    ["a name with two dots at the end", { Host: "api.linkkk.dev..", "X-Forwarded-For": EDGE }, EDGE],
     ["a domain that starts like ours", { Host: "linkkk.dev.customer.com", "X-Forwarded-For": EDGE }, EDGE],
     ["a local client", { Host: "localhost:4000" }, "127.0.0.1"],
     ["a local client that uses our domain", { Host: "linkkk.dev" }, "127.0.0.1"],
@@ -72,6 +76,88 @@ describe("getClientIp", () => {
       expect(getClientIp({ ip, headers: {} })).toBe(VISITOR);
     }
     expect(getClientIp({ ip: "::1", headers: {} })).toBe("127.0.0.1");
+  });
+});
+
+// https://www.cloudflare.com/ips/, checked on 2027-01-01. The first and the last
+// address of each range. Kept apart from the configuration to notice what it lacks.
+it.each([
+  ["173.245.48.0", "173.245.63.255"],
+  ["103.21.244.0", "103.21.247.255"],
+  ["103.22.200.0", "103.22.203.255"],
+  ["103.31.4.0", "103.31.7.255"],
+  ["141.101.64.0", "141.101.127.255"],
+  ["108.162.192.0", "108.162.255.255"],
+  ["190.93.240.0", "190.93.255.255"],
+  ["188.114.96.0", "188.114.111.255"],
+  ["197.234.240.0", "197.234.243.255"],
+  ["198.41.128.0", "198.41.255.255"],
+  ["162.158.0.0", "162.159.255.255"],
+  ["104.16.0.0", "104.23.255.255"],
+  ["104.24.0.0", "104.27.255.255"],
+  ["172.64.0.0", "172.71.255.255"],
+  ["131.0.72.0", "131.0.75.255"],
+  ["2400:cb00::", "2400:cb00:ffff:ffff:ffff:ffff:ffff:ffff"],
+  ["2606:4700::", "2606:4700:ffff:ffff:ffff:ffff:ffff:ffff"],
+  ["2803:f800::", "2803:f800:ffff:ffff:ffff:ffff:ffff:ffff"],
+  ["2405:b500::", "2405:b500:ffff:ffff:ffff:ffff:ffff:ffff"],
+  ["2405:8100::", "2405:8100:ffff:ffff:ffff:ffff:ffff:ffff"],
+  ["2a06:98c0::", "2a06:98c7:ffff:ffff:ffff:ffff:ffff:ffff"],
+  ["2c0f:f248::", "2c0f:f248:ffff:ffff:ffff:ffff:ffff:ffff"],
+])("knows the Cloudflare range from %s to %s", async (...edges) => {
+  for (const edge of edges) {
+    expect(await ipFor({ Host: "linkkk.dev", "X-Forwarded-For": edge, "CF-Connecting-IP": VISITOR })).toBe(VISITOR);
+  }
+});
+
+describe("a name we don't know that arrives from Cloudflare", () => {
+  const HOUR = 60 * 60 * 1000;
+  let now = Date.now();
+  let warned;
+
+  beforeEach(() => {
+    now += 2 * HOUR;
+    jest.spyOn(Date, "now").mockImplementation(() => now);
+    warned = [];
+    jest.spyOn(logger, "warn").mockImplementation((message, meta) => warned.push({ message, ...meta }));
+  });
+
+  const arrive = (host, ip = EDGE) =>
+    getClientIp({ ip, headers: { host, "cf-connecting-ip": VISITOR } });
+  const names = () => warned.map(({ host }) => host);
+
+  it("is noted once an hour, without addresses", () => {
+    for (const host of ["new.linkkk.dev", "New.linkkk.dev:443", "new.linkkk.dev.", "go.customer.com"]) arrive(host);
+    expect(names()).toEqual(["new.linkkk.dev", "go.customer.com"]);
+    expect(JSON.stringify(warned)).not.toMatch(/172\.70|203\.0\.113/);
+
+    now += HOUR - 1;
+    arrive("new.linkkk.dev");
+    expect(warned).toHaveLength(2);
+    now += 1;
+    arrive("new.linkkk.dev");
+    expect(names()).toEqual(["new.linkkk.dev", "go.customer.com", "new.linkkk.dev"]);
+  });
+
+  it("is not noted when there is nothing wrong", () => {
+    arrive("linkkk.dev");
+    arrive("api.linkkk.dev.");
+    arrive("go.customer.com", VISITOR);
+    arrive("localhost:4000", "127.0.0.1");
+    expect(warned).toEqual([]);
+  });
+
+  it("does not fill the log with made-up names", () => {
+    for (let i = 0; i < 500; i++) arrive(`n${i}.example.com`);
+    expect(warned).toHaveLength(100);
+    now += HOUR;
+    arrive("later.example.com");
+    expect(names()).toContain("later.example.com");
+  });
+
+  it("is not copied when it is not a name", () => {
+    for (const host of ["203.0.113.7", "203.0.113.7:443", "[2001:db8::1]:443", "<b>x</b>", "a".repeat(300), "", undefined]) arrive(host);
+    expect(names()).toEqual(["(not a name)"]);
   });
 });
 

@@ -2,9 +2,13 @@
  * @jest-environment node
  */
 
-jest.mock("../../v2/prisma/client", () => ({}));
+jest.mock("../../v2/prisma/client", () => ({
+  $queryRaw: jest.fn(),
+  link: { findUniqueOrThrow: jest.fn() },
+}));
 
-const { hasVisitLimit, withTotalVisits, sameResultRange } = require("../../v2/utils/visitLimit");
+const prisma = require("../../v2/prisma/client");
+const { admitVisit, hasVisitLimit, withTotalVisits, sameResultRange } = require("../../v2/utils/visitLimit");
 const { evaluateConditions } = require("../../v2/utils/linkRulesEngine");
 
 const condition = (operator, value) => ({ field: "access_count", operator, value });
@@ -25,9 +29,9 @@ describe("hasVisitLimit", () => {
 });
 
 describe("withTotalVisits", () => {
-  it("leaves links without a limit as they are", () => {
+  it("adds them on links without a limit too, and leaves their rules as they are", () => {
     const link = { accessCount: 2, scanCount: 3, rules: [rule([condition("equals", 2)], "notify")] };
-    expect(withTotalVisits(link)).toBe(link);
+    expect(withTotalVisits(link)).toEqual({ ...link, accessCount: 5 });
   });
 
   it("adds clicks and scans, and only changes 'equals' in rules that block", () => {
@@ -66,4 +70,14 @@ describe("sameResultRange", () => {
   it("has no end after the last turning point", () => {
     expect(sameResultRange([rule([condition("equals", 3)])], 4)).toEqual({ from: 4, to: 2 ** 32 });
   });
+});
+
+it("lets nobody in when the visit can never be counted", async () => {
+  prisma.$queryRaw.mockResolvedValue([]);
+  prisma.link.findUniqueOrThrow.mockResolvedValue({ accessCount: 0, scanCount: 0 });
+  const decide = jest.fn(async () => ({ enters: true }));
+  const link = { id: 1, accessCount: 0, scanCount: 0, rules: [rule([condition("equals", 2)])] };
+
+  await expect(admitVisit(link, "direct", decide)).rejects.toThrow("could not be counted");
+  expect(decide.mock.calls.length).toBeLessThan(10);
 });

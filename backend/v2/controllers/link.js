@@ -734,12 +734,28 @@ const findRedirectThreats = async (link, target) => {
   return result.threats;
 };
 
+/**
+ * What a link with a visit limit does when its rules can't be evaluated (for
+ * example, a redirect rule that leads nowhere): without them there is no way to
+ * know if the limit allows the visit, so it is stopped. The label tells the
+ * owner why in the list of blocked visits.
+ */
+const stoppedByBrokenRules = () => ({
+  allowed: false,
+  action: { type: "block", reason: "This link is not available right now" },
+  notifications: [],
+  blockLabel: "A rule of this link does not work",
+});
+
 // 5. Link redirect
 const redirectLink = async (req, res) => {
   const { shortUrl } = req.params;
   const userAgent = req.headers["user-agent"];
   const ip = getClientIp(req);
   const source = req.query.src === "qr" ? "qr" : "direct";
+
+  // Every visit has to reach us: it is counted, and its rules can change
+  res.set("Cache-Control", "no-store");
 
   try {
     // Resolve owner from custom domain if request comes from one
@@ -874,17 +890,13 @@ const redirectLink = async (req, res) => {
           error: ruleError.message || ruleError,
         });
 
-        // Without its rules there is no way to know if the limit allows the visit
-        if (limited) throw ruleError;
-
         // TODO: Implement email notification to link owner when rule evaluation fails
         // This will help owners know when their rules are broken and links are falling back to default behavior
 
-        // Fallback to default redirect (fail-open approach)
-        evaluation = {
-          action: { type: "redirect", url: link.longUrl },
-          notifications: [],
-        };
+        // Fallback to default redirect (fail-open approach), except with a limit
+        evaluation = limited
+          ? stoppedByBrokenRules()
+          : { action: { type: "redirect", url: link.longUrl }, notifications: [] };
       }
 
       const { action } = evaluation;
@@ -1076,7 +1088,8 @@ const serveBotPreview = (
   const body = fallbackUrl
     ? `<script>window.location.replace(${jsFallbackUrl});</script>
 <p><a href="${safeFallbackUrl}">Continue to ${escapeParamForHtml(shortUrl)}</a></p>`
-    : "<p>Open this link in your web browser to continue.</p>";
+    : `<p lang="en">Open this link in your web browser to continue.</p>
+<p lang="es">Abre este enlace en tu navegador para continuar.</p>`;
   const cardType = image ? "summary_large_image" : "summary";
 
   const html = `<!DOCTYPE html>
@@ -1225,11 +1238,10 @@ const verifyPasswordGate = async (req, res) => {
             error: error.message,
           },
         );
-        // Without its rules there is no way to know if the limit allows the visit
-        if (hasVisitLimit(link)) throw error;
-
-        // Fallback to longUrl on error
-        evaluation = { allowed: true, action: { type: "redirect", url: link.longUrl }, notifications: [] };
+        // Fallback to longUrl on error, except with a limit
+        evaluation = hasVisitLimit(link)
+          ? stoppedByBrokenRules()
+          : { allowed: true, action: { type: "redirect", url: link.longUrl }, notifications: [] };
       }
 
       const { allowed, action } = evaluation;

@@ -171,8 +171,6 @@ const register = async (req, res) => {
     logger.info("User registered successfully", {
       type: "AUTH",
       userId: user.id,
-      username,
-      email,
     });
 
     // Notify Telegram (non-blocking)
@@ -644,7 +642,6 @@ const googleCallback = async (req, res) => {
       logger.info("User logged in via Google OAuth", {
         type: "OAUTH",
         userId: user.id,
-        email: user.email,
       });
 
       // Notify Telegram (non-blocking)
@@ -686,7 +683,6 @@ const googleCallback = async (req, res) => {
 
         logger.info("OAuth account linking required", {
           type: "OAUTH",
-          email,
           existingUserId: existingUser.id,
         });
 
@@ -732,8 +728,6 @@ const googleCallback = async (req, res) => {
       logger.info("User registered via Google OAuth", {
         type: "OAUTH",
         userId: user.id,
-        username,
-        email,
       });
 
       // Notify Telegram (non-blocking)
@@ -880,7 +874,6 @@ const githubCallback = async (req, res) => {
       logger.info("User logged in via GitHub OAuth", {
         type: "OAUTH",
         userId: user.id,
-        email: user.email,
       });
 
       // Notify Telegram (non-blocking)
@@ -922,7 +915,6 @@ const githubCallback = async (req, res) => {
 
         logger.info("OAuth account linking required", {
           type: "OAUTH",
-          email,
           existingUserId: existingUser.id,
         });
 
@@ -968,8 +960,6 @@ const githubCallback = async (req, res) => {
       logger.info("User registered via GitHub OAuth", {
         type: "OAUTH",
         userId: user.id,
-        username,
-        email,
       });
 
       // Notify Telegram (non-blocking)
@@ -1115,7 +1105,6 @@ const linkOAuthAccount = async (req, res) => {
     if (!user) {
       logger.warn("OAuth linking: user not found", {
         type: "OAUTH",
-        email,
       });
       res.clearCookie("oauth_link_token");
       return errorResponse(res, ERRORS.INVALID_CREDENTIALS);
@@ -1230,7 +1219,6 @@ const linkOAuthAccount = async (req, res) => {
     logger.info("OAuth account linked successfully", {
       type: "OAUTH",
       userId: updatedUser.id,
-      email: updatedUser.email,
       provider: provider,
     });
 

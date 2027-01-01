@@ -64,6 +64,14 @@ const findPasswordIssues = ({ action, elseAction }, storedHashes = [], path = []
       message: "Enter the password again",
     }));
 
+// Helper: the numbers of visits of a rule, in a form that can be compared
+const visitNumbers = (conditions) =>
+  conditions
+    .filter(({ field }) => field === "access_count")
+    .map(({ operator, value }) => `${operator} ${value}`)
+    .sort()
+    .join();
+
 // Helper: settings of an action ready to be stored, with its password hashed
 const toStoredSettings = async (action, storedHashes = []) => {
   const settings = action?.settings || null;
@@ -271,6 +279,7 @@ const updateLinkRule = async (req, res) => {
         id: parseInt(ruleId),
         linkId: link.id,
       },
+      include: { conditions: true },
     });
 
     if (!existingRule) {
@@ -319,6 +328,11 @@ const updateLinkRule = async (req, res) => {
     if (elseAction !== undefined) {
       updateData.elseActionType = elseAction?.type || null;
       updateData.elseActionSettings = await toStoredSettings(elseAction, storedHashes);
+    }
+
+    // A new number of visits starts afresh, adding up clicks and scans
+    if (conditions && visitNumbers(conditions) !== visitNumbers(existingRule.conditions)) {
+      updateData.countsScans = true;
     }
 
     // Update rule
