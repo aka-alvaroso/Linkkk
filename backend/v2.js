@@ -30,12 +30,19 @@ const realtimeRouter = require("./v2/routers/realtime");
 // Controllers
 const { redirectLink } = require("./v2/controllers/link");
 const { checkDomainForCaddy } = require("./v2/controllers/domain");
+const { tidyHostName } = require("./v2/utils/clientIp");
 
 const app = express();
 const PORT = config.server.port;
 
 // Trust proxy - Required when behind nginx reverse proxy
 app.set("trust proxy", config.security.trustedProxies); 
+
+// The same name can arrive written in several ways, and some routes depend on it
+app.use(function tidyHost(req, res, next) {
+  if (req.headers.host) req.headers.host = tidyHostName(req.headers.host);
+  next();
+});
 
 // Sentry request handler - MUST be first middleware
 app.use(sentryService.requestHandler());

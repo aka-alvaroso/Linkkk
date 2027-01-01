@@ -152,7 +152,6 @@ const syncExpiredSubscriptions = async () => {
         if (shouldDowngrade && subscription.user.role === "PRO") {
           logger.info("[SYNC] Executing downgrade for user", {
             userId: subscription.userId,
-            email: subscription.user.email,
           });
 
           // Import executeDowngrade from subscription controller

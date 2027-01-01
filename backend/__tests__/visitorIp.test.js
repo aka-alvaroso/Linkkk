@@ -93,6 +93,19 @@ describe('Visitor address', () => {
     expect(ips).toEqual([peer, peer]);
   });
 
+  it.each(['linkkk.dev.', 'Linkkk.dev:443', 'LINKKK.DEV.:443'])('is the same when our name is written %s', async (host) => {
+    const link = await createLink();
+    expect((await visit(link, throughCloudflare(VISITOR, { host }))).headers.location).toBe(DESTINATION);
+    expect((await prisma.access.findFirst({ where: { linkId: link.id } })).ip).toBe(VISITOR);
+  });
+
+  it('opens a custom domain however its name is written', async () => {
+    const link = await createLink();
+    const Host = `${CUSTOM_HOST.toUpperCase()}.:443`;
+    const response = await request(app).get(`/${link.shortUrl}`).set({ 'User-Agent': BROWSER_UA, Host });
+    expect(response.headers.location).toBe(DESTINATION);
+  });
+
   it('limits the saved blocked accesses per visitor, not per Cloudflare server', async () => {
     const link = await createLink({ field: 'country', operator: 'in', value: ['ES', 'US'] });
 

@@ -7,21 +7,44 @@
  *   the address of the Cloudflare server and Cloudflare sends the visitor's in
  *   CF-Connecting-IP.
  * - Custom domains: visitor -> Caddy -> backend. Caddy passes on the visitor's
- *   address. Any CF-Connecting-IP was written by whoever sent the request.
+ *   address. CF-Connecting-IP is not used on custom domains.
  * - Development: straight to the backend.
  */
 
 const net = require("net");
 const proxyaddr = require("proxy-addr");
 const config = require("../config/environment");
+const logger = require("./logger");
 
 const isTrustedProxy = proxyaddr.compile(config.security.trustedProxies);
 const isLoopback = proxyaddr.compile("loopback");
 const isCloudflare = (ip) => isTrustedProxy(ip) && !isLoopback(ip);
 
-const isOwnHost = (req) => {
-  const host = String(req.headers?.host || "").toLowerCase().replace(/:\d+$/, "");
-  return config.security.ownHosts.includes(host);
+/** A Host header always written the same way: "API.linkkk.dev.:443" is "api.linkkk.dev:443". */
+const tidyHostName = (host) => String(host || "").toLowerCase().replace(/\.(?=(:\d+)?$)/, "");
+
+const hostName = (req) => tidyHostName(req.headers?.host).replace(/:\d+$/, "");
+
+// Something that arrives from Cloudflare with a name that isn't ours: a site of
+// ours missing in the configuration, or a custom domain put behind Cloudflare. In
+// both the address we see is the one of Cloudflare, and nothing else tells it.
+const NOTE_EVERY = 60 * 60 * 1000;
+const MAX_NAMES = 100;
+const notedAt = new Map();
+
+const noteUnknownHost = (host) => {
+  const isName = /^(?=.{1,253}$)[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host) && !net.isIP(host);
+  const name = isName ? host : "(not a name)";
+  const now = Date.now();
+  if (now - notedAt.get(name) < NOTE_EVERY) return;
+
+  // Anyone can make up names, so there is a limit to how many are noted
+  if (notedAt.size >= MAX_NAMES) {
+    for (const [noted, at] of notedAt) if (now - at >= NOTE_EVERY) notedAt.delete(noted);
+    if (notedAt.size >= MAX_NAMES) return;
+  }
+  notedAt.set(name, now);
+  logger.warn("Visit through Cloudflare to a name that is not ours", { type: "NETWORK", host: name });
 };
 
 /** The first `count` groups of an IPv6, written always the same way. */
@@ -57,10 +80,15 @@ const getClientIp = (req) => {
   const known = req.ip || "";
   if (!net.isIP(known)) return "";
 
-  if (isCloudflare(known) && isOwnHost(req)) {
-    const reported = (req.headers["cf-connecting-ip"] || "").trim();
-    // Nobody visits from this machine through Cloudflare
-    if (net.isIP(reported) && !isLoopback(reported)) return normalize(reported);
+  if (isCloudflare(known)) {
+    const host = hostName(req);
+    if (config.security.ownHosts.includes(host)) {
+      const reported = (req.headers["cf-connecting-ip"] || "").trim();
+      // Nobody visits from this machine through Cloudflare
+      if (net.isIP(reported) && !isLoopback(reported)) return normalize(reported);
+    } else {
+      noteUnknownHost(host);
+    }
   }
 
   return normalize(known);
@@ -74,4 +102,4 @@ const networkKey = (ip) => (net.isIPv6(ip) ? ipv6Prefix(ip, 4) : ip || "");
 
 const visitorKey = (req) => networkKey(getClientIp(req));
 
-module.exports = { getClientIp, visitorKey, networkKey, ipv6Prefix };
+module.exports = { getClientIp, tidyHostName, visitorKey, networkKey, ipv6Prefix };
