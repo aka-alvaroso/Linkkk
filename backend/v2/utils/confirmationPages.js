@@ -29,14 +29,16 @@ const backToSettings = (res, result, action) =>
   res.redirect(`${config.frontend.url}/settings?confirmed=${result}${action ? `&action=${action}` : ""}`);
 
 /**
- * Answer of the limit of the routes of Google and GitHub: whoever was confirming
- * sees it in the settings, because the browser opens these routes as pages.
+ * Answer of the limit of the routes of Google and GitHub. The browser opens them as
+ * pages, so it goes back to the one it came from: the settings or signing in.
  */
-const limitConfirmation = (otherwise) => (req, res) => {
+const tooManyProviderAttempts = (req, res) => {
   const confirming = /^\/oauth\/confirm\/?$/i.test(req.path)
     ? { action: ACTIONS.find((action) => action === req.query.action) }
     : returnedConfirmation(req);
-  return confirming ? backToSettings(res, "limited", confirming.action) : otherwise(req, res);
+  return confirming
+    ? backToSettings(res, "limited", confirming.action)
+    : res.redirect(`${config.frontend.url}/auth/login?error=too_many_attempts`);
 };
 
-module.exports = { ACTIONS, returnedConfirmation, backToSettings, limitConfirmation };
+module.exports = { ACTIONS, returnedConfirmation, backToSettings, tooManyProviderAttempts };

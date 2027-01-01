@@ -1,7 +1,7 @@
 const rateLimit = require("express-rate-limit");
 const { errorResponse } = require("../utils/response");
 const ERRORS = require("../constants/errorCodes");
-const { limitConfirmation } = require("../utils/confirmationPages");
+const { tooManyProviderAttempts } = require("../utils/confirmationPages");
 const config = require("../config/environment");
 const { visitorKey } = require("../utils/clientIp");
 const { requesterKey, sessionKey } = require("../utils/requester");
@@ -79,8 +79,8 @@ const addressCeiling = (handler) => byVisitor(QUARTER, 10000, { devMax: 100000, 
 // The visitor sees a page of the site, in their language. The one that asks for
 // the password of a link gets an answer it can show.
 const tooManyVisits = (req, res) => {
-  if (req.method === "POST") return rateLimitHandler(req, res);
   res.set("Cache-Control", "no-store");
+  if (req.method === "POST") return rateLimitHandler(req, res);
   return res.redirect(
     302,
     `${config.frontend.url}/429?url=${encodeURIComponent(req.params.shortUrl || "")}`
@@ -96,8 +96,9 @@ const visitLimiters = [
 ];
 
 // SECURITY: comparing a password is slow for the server, also when it is the
-// right one. Wrong ones have their own limits (passwordAttempts.js).
-const passwordVerifyLimiter = byVisitor(QUARTER, 60);
+// right one. There is room for a class or a talk on the same wifi; wrong ones have
+// their own limits (passwordAttempts.js).
+const passwordVerifyLimiter = byVisitor(QUARTER, 300, { handler: tooManyVisits });
 
 // ============================================
 // GETTING IN
@@ -126,7 +127,7 @@ const guestLimiter = byVisitor(HOUR, 10);
 // - Users may click OAuth button multiple times (UX)
 // - Google may retry callbacks on timeout
 // - No brute force risk (Google handles authentication)
-const oauthLimiter = byVisitor(QUARTER, 30, { handler: limitConfirmation(rateLimitHandler) });
+const oauthLimiter = byVisitor(QUARTER, 30, { handler: tooManyProviderAttempts });
 
 // Password recovery: requesting a reset sends an email, so it is limited both
 // per IP and per target address (stops using the endpoint to flood an inbox).

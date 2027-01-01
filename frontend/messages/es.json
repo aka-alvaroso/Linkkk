@@ -240,6 +240,7 @@
       "pleaseRetry": "Por favor intenta el flujo OAuth nuevamente"
     },
     "Login": {
+      "tooManyProviderAttempts": "Demasiados intentos. Espera 15 minutos y vuelve a probar",
       "sessionExpired": "Tu sesión ha caducado. Entra otra vez para seguir",
       "emailPlaceholder": "Email o nombre de usuario",
       "passwordPlaceholder": "Contraseña",
@@ -288,6 +289,7 @@
       "errorInvalidLink": "Enlace inválido",
       "errorUnableToAccess": "No se puede acceder al enlace",
       "errorIncorrectPassword": "Contraseña incorrecta",
+      "errorTooManyAttempts": "Demasiados intentos desde esta conexión o con este enlace. No quiere decir que la contraseña esté mal: espera un rato y vuelve a probar.",
       "errorGeneric": "Ocurrió un error. Por favor inténtalo de nuevo.",
       "poweredBy": "Desarrollado por"
     },

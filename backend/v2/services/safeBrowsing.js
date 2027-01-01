@@ -111,11 +111,6 @@ const askOnce = (url, timeoutMs, onAnswer) => {
 };
 
 const askGoogle = async (url, timeoutMs) => {
-  if (allChecks.add("site") === WARN_AT) {
-    logger.warn("[SafeBrowsing] Close to the daily quota", { checks: WARN_AT });
-    telegramService.notifySafeBrowsingQuota(WARN_AT).catch(() => {});
-  }
-
   const timeout = timeoutMs ?? intFromEnv("SAFE_BROWSING_TIMEOUT_MS", 2000);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeout);
@@ -142,6 +137,11 @@ const askGoogle = async (url, timeoutMs) => {
     if (!response.ok) {
       logger.warn("[SafeBrowsing] API error, failing open", { status: response.status });
       return { ...CLEAN, skipped: "api_error" };
+    }
+
+    if (allChecks.add("site") === WARN_AT) {
+      logger.warn("[SafeBrowsing] Close to the daily quota", { checks: WARN_AT });
+      telegramService.notifySafeBrowsingQuota(WARN_AT).catch(() => {});
     }
 
     const data = await response.json();

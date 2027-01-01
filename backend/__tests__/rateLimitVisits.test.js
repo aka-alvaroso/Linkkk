@@ -11,8 +11,10 @@ const { repeat, tally, ORIGIN, newIp, newAccount, send, call, close } = require(
 
 jest.setTimeout(90000);
 afterAll(close);
+afterAll(() => prisma.customDomain.deleteMany({ where: { domain: CUSTOM_DOMAIN } }));
 
 const DESTINATION = 'https://example.com/event';
+const CUSTOM_DOMAIN = 'go.figures-event.com';
 const BROWSER_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Safari/604.1';
 
 const visit = (link, ip, host = 'linkkk.dev') =>
@@ -29,7 +31,7 @@ describe('Visits to links', () => {
 
   it.each([
     ['our domain', 'linkkk.dev'],
-    ['a custom domain', 'go.figures-event.com'],
+    ['a custom domain', CUSTOM_DOMAIN],
   ])('lets in hundreds of people from the same wifi on %s, and then shows them a page', async (_, host) => {
     const { user, token } = await newAccount();
     const domain = host === 'linkkk.dev' ? null : await prisma.customDomain.create({
@@ -75,10 +77,17 @@ describe('Visits to links', () => {
     const attempt = async (link, ip, password = RIGHT) =>
       (await call('post', `/link/${link.shortUrl}/verify-password`, { ip, body: { password } })).status;
 
-    it('also limits whoever repeats the right one', async () => {
+    it('lets in three hundred people from the same wifi, and then says so without leaving it saved', async () => {
       const link = await protectedLink();
       const ip = newIp();
-      expect(tally(await repeat(62, () => attempt(link, ip)))).toEqual({ 200: 60, 429: 2 });
+      // Sent empty they count the same, without the time it takes to compare
+      expect(tally(await repeat(299, () => attempt(link, ip, '')))).toEqual({ 400: 299 });
+      expect(await attempt(link, ip)).toBe(200);
+      expect(await attempt(link, ip)).toBe(429);
+
+      const refused = await call('post', `/link/${link.shortUrl}/verify-password`, { ip, body: { password: RIGHT } });
+      expect(refused.body.code).toBe('RATE_LIMIT_EXCEEDED');
+      expect(refused.headers['cache-control']).toBe('no-store');
       expect(await attempt(link, newIp())).toBe(200);
     });
 

@@ -79,12 +79,15 @@ describe('Too many confirmations', () => {
     expect(google.exchangeCodeForToken).not.toHaveBeenCalled();
   });
 
-  it('signing in keeps its own answer', async () => {
+  it('signing in goes back to the page to sign in, which says why', async () => {
     const visitor = newVisitor();
     await spend(visitor);
-    for (const path of ['/auth/oauth/google', `/auth/callback/google?code=c&state=${'a'.repeat(64)}`, '/auth/callback/google?state[toString]=x']) {
+    for (const path of [
+      '/auth/oauth/google', '/auth/oauth/github',
+      `/auth/callback/google?code=c&state=${'a'.repeat(64)}`, '/auth/callback/github?state[toString]=x',
+    ]) {
       const res = await get(path, visitor);
-      expect([res.status, res.body.code]).toEqual([429, 'RATE_LIMIT_EXCEEDED']);
+      expect(res.headers.location).toBe(`${config.frontend.url}/auth/login?error=too_many_attempts`);
     }
   });
 });

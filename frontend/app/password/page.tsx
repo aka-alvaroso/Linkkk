@@ -8,6 +8,7 @@ import { TbLock, TbKey, TbAlertCircle } from 'react-icons/tb';
 import * as motion from 'motion/react-client';
 import { linkService } from '@/app/services/api/linkService';
 import { HttpError } from '@/app/utils/errors';
+import { isTooManyAttempts } from '@/app/utils/accountOwner';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 
@@ -59,7 +60,9 @@ export default function PasswordPage() {
     } catch (err) {
       console.error('Password verification error:', err);
 
-      if (err instanceof HttpError) {
+      if (isTooManyAttempts(err)) {
+        setError(t('errorTooManyAttempts'));
+      } else if (err instanceof HttpError) {
         setError(err.message || t('errorIncorrectPassword'));
       } else {
         setError(t('errorGeneric'));

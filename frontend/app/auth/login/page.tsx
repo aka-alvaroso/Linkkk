@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { useAuth } from "@/app/hooks";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/app/hooks/useToast";
+import { loginNoticeKey } from "@/app/utils/accountOwner";
 import Button from "@/app/components/ui/Button/Button";
 import GoogleOAuthButton from "@/app/components/auth/GoogleOAuthButton";
 import GitHubOAuthButton from "@/app/components/auth/GitHubOAuthButton";
@@ -24,11 +25,12 @@ export default function Login() {
     const [showPassword, setShowPassword] = useState(false);
     const [tooManyAttempts, setTooManyAttempts] = useState(false);
 
-    // Sent here by the server because the session had ended (GET /auth/oauth/confirm)
+    // Sent here by the server, from the routes of Google and GitHub
     useEffect(() => {
-        if (new URLSearchParams(window.location.search).get('error') !== 'session_expired') return;
+        const notice = loginNoticeKey(window.location.search);
+        if (!notice) return;
         window.history.replaceState(null, '', window.location.pathname);
-        toast.info(tLogin('sessionExpired'));
+        toast.info(tLogin(notice));
         // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on arrival
     }, []);
 

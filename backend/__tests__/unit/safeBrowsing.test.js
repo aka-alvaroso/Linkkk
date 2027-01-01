@@ -210,6 +210,15 @@ describe("the daily quota", () => {
     expect((await visit("https://example.com/new")).skipped).toBeUndefined();
   });
 
+  it("does not warn about the quota when Google is not answering", async () => {
+    google.fails();
+    for (let i = 0; i < 4100; i++) await check(`https://example.com/${i}`, "user:1");
+    global.fetch.mockRejectedValue(new Error("down"));
+    for (let i = 0; i < 4100; i++) await check(`https://example.com/${i}`, "user:1");
+    expect(global.fetch).toHaveBeenCalledTimes(8200);
+    expect(telegramService.notifySafeBrowsingQuota).not.toHaveBeenCalled();
+  });
+
   it("warns once a day before the quota of the whole site runs out", async () => {
     for (let i = 0; i < 7999; i++) await check(`https://example.com/${i}`, `user:${i % 100}`);
     expect(telegramService.notifySafeBrowsingQuota).not.toHaveBeenCalled();
