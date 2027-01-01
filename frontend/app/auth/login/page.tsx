@@ -22,6 +22,7 @@ export default function Login() {
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [showPassword, setShowPassword] = useState(false);
+    const [tooManyAttempts, setTooManyAttempts] = useState(false);
 
     // Sent here by the server because the session had ended (GET /auth/oauth/confirm)
     useEffect(() => {
@@ -42,10 +43,11 @@ export default function Login() {
         }
 
         const result = await login({ usernameOrEmail: email, password });
+        setTooManyAttempts(result.errorCode === 'LOGIN_LIMIT_EXCEEDED');
         if (result.success) {
             toast.success(tLogin('welcomeBack'));
             router.push('/dashboard');
-        } else {
+        } else if (result.errorCode !== 'LOGIN_LIMIT_EXCEEDED') {
             toast.error(tLogin('loginFailed'), {
                 description: result.error || tLogin('invalidCredentials')
             });
@@ -145,6 +147,14 @@ export default function Login() {
                                     {tLogin('forgotPassword')}
                                 </Link>
                             </div>
+                            {tooManyAttempts && (
+                                <div role="alert" className="rounded-xl bg-danger/10 p-3 text-sm text-dark">
+                                    <p>{tLogin('tooManyAttempts')}</p>
+                                    <Link href="/auth/forgot-password" className="inline-flex items-center min-h-11 font-bold underline">
+                                        {tLogin('recoverPassword')}
+                                    </Link>
+                                </div>
+                            )}
                             <motion.div
                                 initial={{ opacity: 0, y: -20 }}
                                 animate={{ opacity: 1, y: 0 }}

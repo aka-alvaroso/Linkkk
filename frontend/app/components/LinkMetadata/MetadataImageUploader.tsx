@@ -9,6 +9,8 @@ import { metadataService } from '@/app/services/api/metadataService';
 import { useToast } from '@/app/hooks/useToast';
 import { useTranslations } from 'next-intl';
 import { cn } from '@/app/utils/cn';
+import { HttpError } from '@/app/utils/errors';
+import { uploadErrorKey } from '@/app/utils/qrLogo';
 
 interface MetadataImageUploaderProps {
   shortUrl: string;
@@ -74,9 +76,7 @@ export default function MetadataImageUploader({
         toast.success(t('imageUpload.success'));
         setPreviewUrl(null);
       } catch (err) {
-        const message =
-          err instanceof Error ? err.message : t('imageUpload.failed');
-        setError(message);
+        setError(t(`imageUpload.${uploadErrorKey(err instanceof HttpError ? err.code : undefined)}`));
         setPreviewUrl(null);
       } finally {
         setIsUploading(false);

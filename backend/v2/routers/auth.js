@@ -2,9 +2,9 @@ const express = require("express");
 const router = express.Router();
 const { auth, authGuest, optionalGuest, optionalAuth } = require("../middlewares/auth");
 const {
-  authLimiter,
   validateLimiter,
   loginLimiter,
+  loginAddressLimiter,
   registerLimiter,
   guestLimiter,
   oauthLimiter,
@@ -30,12 +30,13 @@ const {
   resetPassword,
 } = require("../controllers/auth");
 
-router.get("/validate", validateLimiter, optionalAuth, validateSession);
-router.post("/logout", authLimiter, auth, logout);
+router.get("/validate", optionalAuth, validateLimiter, validateSession);
+// Leaving has no limit of its own: nothing may keep people from closing a session
+router.post("/logout", auth, logout);
 
 router.post("/guest", guestLimiter, createGuestSession);
 router.post("/register", registerLimiter, optionalGuest, register);
-router.post("/login", loginLimiter, optionalGuest, login);
+router.post("/login", loginLimiter, loginAddressLimiter, optionalGuest, login);
 
 // Password recovery
 router.post(
@@ -52,7 +53,7 @@ router.get("/oauth/google", oauthLimiter, googleAuth);
 router.get("/callback/google", oauthLimiter, optionalGuest, googleCallback);
 router.get("/oauth/github", oauthLimiter, githubAuth);
 router.get("/callback/github", oauthLimiter, optionalGuest, githubCallback);
-router.post("/link-oauth", loginLimiter, optionalGuest, linkOAuthAccount);
-router.post("/feedback", feedbackLimiter, auth, sendFeedback);
+router.post("/link-oauth", loginLimiter, loginAddressLimiter, optionalGuest, linkOAuthAccount);
+router.post("/feedback", auth, feedbackLimiter, sendFeedback);
 
 module.exports = router;

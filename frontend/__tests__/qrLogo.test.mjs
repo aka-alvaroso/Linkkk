@@ -91,8 +91,21 @@ test('each upload error has its own message', () => {
   assert.equal(uploadErrorKey('FILE_TOO_LARGE'), 'fileTooLarge');
   assert.equal(uploadErrorKey('IMAGE_TOO_SMALL'), 'imageTooSmall');
   assert.equal(uploadErrorKey('IMAGE_TOO_LARGE'), 'imageTooLarge');
+  assert.equal(uploadErrorKey('UPLOAD_HOUR_LIMIT_EXCEEDED'), 'hourLimit');
+  assert.equal(uploadErrorKey('UPLOAD_DAY_LIMIT_EXCEEDED'), 'dayLimit');
   assert.equal(uploadErrorKey('INTERNAL_ERROR'), 'failed');
   assert.equal(uploadErrorKey(undefined), 'failed');
+});
+
+test('every upload error has a text in both languages and both forms', () => {
+  const codes = ['INVALID_FILE_TYPE', 'FILE_TOO_LARGE', 'IMAGE_TOO_SMALL', 'IMAGE_TOO_LARGE',
+    'UPLOAD_HOUR_LIMIT_EXCEEDED', 'UPLOAD_DAY_LIMIT_EXCEEDED', undefined];
+  for (const locale of ['en', 'es']) {
+    const all = JSON.parse(readFileSync(new URL(`../messages/${locale}.json`, import.meta.url), 'utf8'));
+    for (const texts of [all.QRCodeEditor.logoUpload, all.LinkMetadataEditor.imageUpload]) {
+      for (const code of codes) assert.ok(texts[uploadErrorKey(code)], `${locale} ${code}`);
+    }
+  }
 });
 
 test('an image too small or too large is refused before uploading', () => {

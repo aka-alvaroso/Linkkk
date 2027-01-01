@@ -1,8 +1,8 @@
+const net = require("net");
 const express = require("express");
 const cors = require("cors");
 const cookieParser = require("cookie-parser");
 const helmet = require("helmet");
-const rateLimit = require("express-rate-limit");
 const { errorResponse } = require("./v2/utils/response");
 const ERRORS = require("./v2/constants/errorCodes");
 const AppError = require("./v2/utils/AppError");
@@ -10,7 +10,13 @@ const planLimits = require("./v2/utils/limits");
 
 // Load centralized configuration
 const config = require("./v2/config/environment");
-const { getClientIp, visitorKey } = require("./v2/utils/clientIp");
+const { getClientIp } = require("./v2/utils/clientIp");
+const {
+  addressCeiling,
+  generalLimiter,
+  rateLimitHandler,
+  visitLimiters,
+} = require("./v2/middlewares/security");
 
 // Initialize Sentry FIRST (before any other code)
 const sentryService = require("./v2/services/sentry");
@@ -100,19 +106,19 @@ app.use((req, res, next) => {
   next();
 });
 
-// General rate limiter
-const generalLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: config.env.isDevelopment ? 1000 : 500,
-  handler: (req, res, next, options) => {
-    return errorResponse(res, ERRORS.RATE_LIMIT_EXCEEDED);
-  },
-  standardHeaders: true,
-  legacyHeaders: false,
-  keyGenerator: visitorKey,
-});
+// Visits to links. Before the general limit, which is for the site and its API:
+// they have their own, and a crowd on one wifi must not use up the other.
+const visit = [...visitLimiters, redirectLink];
 
-app.use(generalLimiter);
+// Public redirect endpoint via linkkk.dev/r/:shortUrl
+app.get("/r/:shortUrl", ...visit);
+
+// Custom domains only have links, at /:shortUrl
+const isCustomDomain = (req) => {
+  const host = (req.headers["host"] || "").split(":")[0].toLowerCase();
+  return host.includes(".") && !net.isIP(host) && host !== "linkkk.dev" && !host.endsWith(".linkkk.dev");
+};
+app.get("/:shortUrl", (req, res, next) => next(isCustomDomain(req) ? undefined : "route"), ...visit);
 
 // CORS configuration
 const corsOptions = {
@@ -152,8 +158,17 @@ const corsOptions = {
   exposedHeaders: ["X-Request-ID"],
 };
 
-app.use(cors(corsOptions));
+// The limits run first, and the second one looks at the session. Their answer
+// carries the CORS headers too, or the site could not tell its user what happened.
+const refuse = (req, res) => {
+  // cors() answers these itself, as if they were allowed
+  if (req.method === "OPTIONS") return rateLimitHandler(req, res);
+  return cors(corsOptions)(req, res, () => rateLimitHandler(req, res));
+};
+app.use(addressCeiling(refuse));
 app.use(cookieParser());
+app.use(generalLimiter(refuse));
+app.use(cors(corsOptions));
 
 // Stripe webhook needs raw body for signature verification
 // Apply raw body parser for webhook endpoint ONLY
@@ -264,18 +279,6 @@ app.get("/internal/check-domain", (req, res, next) => {
   }
   return next();
 }, checkDomainForCaddy);
-
-// Public redirect endpoint via linkkk.dev/r/:shortUrl
-const { redirectLimiter } = require("./v2/middlewares/security");
-app.get("/r/:shortUrl", redirectLimiter, redirectLink);
-
-// Custom domain redirect — catches /:shortUrl when the request comes from a
-// non-linkkk.dev host. Registered after /r/ so it never conflicts.
-app.get("/:shortUrl", redirectLimiter, (req, res, next) => {
-  const host = (req.headers["host"] || "").split(":")[0].toLowerCase();
-  if (host === "linkkk.dev" || host.endsWith(".linkkk.dev")) return next();
-  return redirectLink(req, res, next);
-});
 
 // ============================================================================
 // ERROR HANDLING MIDDLEWARE

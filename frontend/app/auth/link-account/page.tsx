@@ -7,6 +7,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useToast } from "@/app/hooks/useToast";
 import { authService } from "@/app/services/api/authService";
 import { useAuthStore } from "@/app/stores/authStore";
+import { HttpError } from "@/app/utils/errors";
 import Button from "@/app/components/ui/Button/Button";
 import * as motion from "motion/react-client";
 import { TbX, TbEye, TbEyeOff, TbLink, TbAlertCircle, TbShieldLock } from "react-icons/tb";
@@ -17,6 +18,7 @@ import { useTranslations } from 'next-intl';
 export default function LinkAccount() {
   const t = useTranslations('Auth');
   const tLink = useTranslations('Auth.LinkAccount');
+  const tLogin = useTranslations('Auth.Login');
   const router = useRouter();
   const toast = useToast();
   const searchParams = useSearchParams();
@@ -83,9 +85,10 @@ export default function LinkAccount() {
 
       router.push('/dashboard');
     } catch (error: unknown) {
+      const tooManyAttempts = error instanceof HttpError && error.code === 'LOGIN_LIMIT_EXCEEDED';
       const errorMessage = error instanceof Error ? error.message : tLink('pleaseRetry');
       toast.error(tLink('linkingFailed'), {
-        description: errorMessage
+        description: tooManyAttempts ? tLogin('tooManyAttempts') : errorMessage
       });
     } finally {
       setIsLinking(false);
