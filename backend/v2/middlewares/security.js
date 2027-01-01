@@ -45,6 +45,12 @@ const byRequester = (windowMs, { account, visitor = account }, options) =>
 // EVERYTHING BUT VISITS
 // ============================================
 
+// What getting in, leaving and recovering the password need. It counts by address:
+// the browser still sends its old session, and whoever stole it may have used it up.
+const GETTING_IN =
+  /^\/(csrf-token|auth\/(login|logout|register|guest|forgot-password|reset-password|link-oauth|oauth|callback))(\/|$)/i;
+const generalKey = (req) => (GETTING_IN.test(req.path) ? null : sessionKey(req));
+
 /**
  * Runs before anything else. A browser asks for permission before most requests
  * and those questions carry no session, so the ones from our site don't count.
@@ -52,8 +58,8 @@ const byRequester = (windowMs, { account, visitor = account }, options) =>
 const generalLimiter = (handler) =>
   limiter({
     windowMs: QUARTER,
-    max: (req) => (sessionKey(req) ? 1500 : 3000),
-    keyGenerator: (req) => sessionKey(req) || visitorKey(req),
+    max: (req) => (generalKey(req) ? 1500 : 3000),
+    keyGenerator: (req) => generalKey(req) || visitorKey(req),
     skip: (req) =>
       req.method === "OPTIONS" && config.frontend.allowedOrigins.includes(req.headers.origin),
     handler,
@@ -138,14 +144,17 @@ const resetPasswordLimiter = byVisitor(HOUR, 10);
 // SESSION AND ACCOUNT
 // ============================================
 
-// Every page asks for it once, also the ones visitors see
-const validateLimiter = byRequester(QUARTER, { account: 600 });
-
-// Changing the details of the account, its password included. By address too, so
-// that a stolen session can't use up the turn of the owner.
-const authLimiter = byRequester(QUARTER, { account: 10 }, {
+// By address too, so that a stolen session can't use up the turn of the owner
+const byRequesterAndAddress = {
   keyGenerator: (req) => `${requesterKey(req)}:${visitorKey(req)}`,
-});
+};
+
+// Every page asks for it once, also the ones visitors see. Without an answer the
+// site takes the person for signed out.
+const validateLimiter = byRequester(QUARTER, { account: 600 }, byRequesterAndAddress);
+
+// Changing the details of the account, its password included
+const authLimiter = byRequester(QUARTER, { account: 10 }, byRequesterAndAddress);
 const feedbackLimiter = byRequester(HOUR, { account: 10 });
 
 // ============================================

@@ -18,7 +18,7 @@ const limiters = {
 };
 
 // The account and the address, so that a stolen session has its own count
-const BY_ACCOUNT_AND_VISITOR = ["authLimiter"];
+const BY_ACCOUNT_AND_VISITOR = ["authLimiter", "validateLimiter"];
 const BY_EMAIL = ["forgotPasswordEmailLimiter"];
 // Before having a session, or for people who don't need one
 const ALWAYS_BY_VISITOR = [
@@ -56,7 +56,7 @@ const left = async (name, headers, user) => {
 };
 
 it("covers every limiter", () => {
-  expect(BY_ACCOUNT.length).toBe(17);
+  expect(BY_ACCOUNT.length).toBe(16);
 });
 
 describe.each([...ALWAYS_BY_VISITOR, ...BY_ACCOUNT, ...BY_ACCOUNT_AND_VISITOR])("%s, without a session", (name) => {

@@ -68,7 +68,7 @@ describe('Working in the panel', () => {
     const left = async (ip, path = '/tags') =>
       Number((await call('get', path, { ip, token })).headers['ratelimit-remaining']);
 
-    for (const path of ['/tags', '/auth/validate', '/user/none']) {
+    for (const path of ['/tags', '/user/none']) {
       const first = await left(newIp(), path);
       expect(await left(newIp(), path)).toBe(first - 1);
     }
@@ -145,8 +145,8 @@ describe('Working in the panel', () => {
 });
 
 describe('The limit for everything', () => {
-  const remaining = async (options) =>
-    Number((await call('get', '/csrf-token', options)).headers['ratelimit-remaining']);
+  const remaining = async (options, path = '/csrf-token') =>
+    Number((await call('get', path, options)).headers['ratelimit-remaining']);
 
   it('counts by address with a token that is not ours', async () => {
     const ip = newIp();
@@ -165,9 +165,76 @@ describe('The limit for everything', () => {
     );
     const ip = newIp();
 
-    const first = await remaining({ ip, token });
-    await repeat(5, () => remaining({ ip, token: older }));
-    expect(await remaining({ ip, token })).toBe(first - 1);
+    // Not a route: only the limit for everything counts it
+    const left = (session) => remaining({ ip, token: session }, '/none/none');
+    const first = await left(token);
+    await repeat(5, () => left(older));
+    expect(await left(token)).toBe(first - 1);
+  });
+
+  describe('when someone else has used up a stolen session', () => {
+    const thief = newIp();
+    let owner;
+
+    beforeAll(async () => {
+      owner = await newAccount();
+      const spend = async (i) =>
+        (await call('get', i < 620 ? '/auth/validate' : '/none/none', { ip: thief, token: owner.token })).status;
+      expect(tally(await repeat(1510, spend))[429]).toBeGreaterThan(9);
+      expect((await call('get', '/none/none', { ip: newIp(), token: owner.token })).status).toBe(429);
+    });
+
+    // The browser of the owner still sends that session
+    it.each([
+      ['get', '/csrf-token'],
+      ['post', '/auth/login', () => ({ usernameOrEmail: owner.user.email, password: owner.password })],
+      ['post', '/auth/logout', () => ({})],
+      ['post', '/auth/forgot-password', () => ({ email: owner.user.email })],
+      ['post', '/auth/reset-password', () => ({ token: 'x', password: 'x' })],
+      ['post', '/auth/register', () => ({})],
+      ['post', '/auth/link-oauth', () => ({})],
+      ['get', '/auth/oauth/google'],
+      ['get', '/auth/callback/google'],
+      ['get', '/auth/oauth/github'],
+      ['get', '/auth/callback/github'],
+      ['get', '/AUTH/oauth/google/'],
+    ])('the owner can still use %s %s', async (...[method, path, body]) => {
+      const { status } = await call(method, path, { ip: newIp(), token: owner.token, body: body?.() });
+      expect(status).not.toBe(429);
+    });
+
+    it('the owner signs in and the site knows who it is', async () => {
+      const ip = newIp();
+      const again = await call('post', '/auth/login', {
+        ip, token: owner.token, body: { usernameOrEmail: owner.user.email, password: owner.password },
+      });
+      expect(again.status).toBe(200);
+      const fresh = jwt.sign(
+        { id: owner.user.id, iat: Math.floor(Date.now() / 1000) + 1 },
+        process.env.V2_AUTH_SECRET_KEY,
+        { expiresIn: '7d', issuer: 'linkkk-api', audience: 'linkkk-users' }
+      );
+      expect((await call('get', '/auth/validate', { ip, token: fresh })).status).toBe(200);
+    });
+
+    it('guessing passwords with it stops as soon as without it', async () => {
+      const tries = (token) => {
+        const ip = newIp();
+        return repeat(8, async () => (await call('post', '/auth/login', {
+          ip, token, body: { usernameOrEmail: owner.user.email, password: 'Wrong-1!' },
+        })).status);
+      };
+      const without = tally(await tries());
+      expect(without).toEqual({ 401: 5, 429: 3 });
+      expect(tally(await tries(owner.token))).toEqual(without);
+    });
+  });
+
+  it('counts getting in by address, whatever the session', async () => {
+    const ip = newIp();
+    const first = await remaining({ ip });
+    for (const { token } of [await newAccount(), await newAccount()]) await remaining({ ip, token });
+    expect(await remaining({ ip })).toBe(first - 3);
   });
 
   it('does not count the questions browsers ask before a request', async () => {
