@@ -650,7 +650,7 @@ async function notifyDeadLetter(eventType, eventId, error) {
 
 📦 <b>Tipo:</b> <code>${eventType}</code>
 🆔 <b>ID:</b> <code>${eventId}</code>
-⚠️ <b>Error:</b> ${error}
+⚠️ <b>Error:</b> ${escapeHtml(String(error).slice(0, 500))}
 🔄 <b>Intentos:</b> 3/3 (máximo alcanzado)
 🕐 ${formatDate(new Date())}
 

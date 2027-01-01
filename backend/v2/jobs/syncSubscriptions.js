@@ -12,7 +12,8 @@ const sentryService = require("../services/sentry");
  * This job ensures subscription states are accurate even if webhooks fail:
  *
  * 1. EXPIRED SUBSCRIPTIONS: Finds subscriptions where currentPeriodEnd has passed
- *    but status is still ACTIVE or PAST_DUE, and syncs with Stripe
+ *    but status is still ACTIVE or PAST_DUE, and syncs with Stripe. Also the ones
+ *    saved as CANCELED whose owner still has PRO
  *
  * 2. FAILED EVENTS: Retries processing of FAILED StripeEvents (up to 3 attempts)
  *
@@ -36,12 +37,11 @@ const syncExpiredSubscriptions = async () => {
     // Si la suscipción está activa y no está cancelada o el pago falló y no está cancelada o unpaid, entonces es expirada.
     const expiredSubscriptions = await prisma.subscription.findMany({
       where: {
-        status: {
-          in: ["ACTIVE", "PAST_DUE"],
-        },
-        currentPeriodEnd: {
-          lt: now,
-        },
+        OR: [
+          { status: { in: ["ACTIVE", "PAST_DUE"] }, currentPeriodEnd: { lt: now } },
+          // It ended, but the downgrade was not done
+          { status: "CANCELED", user: { role: "PRO" } },
+        ],
         stripeSubscriptionId: {
           not: null,
         },
@@ -82,9 +82,8 @@ const syncExpiredSubscriptions = async () => {
         );
 
         const stripeStatus = stripeSubscription.status;
-        const stripePeriodEnd = new Date(
-          stripeSubscription.current_period_end * 1000
-        );
+        const stripePeriodEnd =
+          stripeService.getPeriodEnd(stripeSubscription) || subscription.currentPeriodEnd;
 
         logger.info("[SYNC] Retrieved subscription from Stripe", {
           userId: subscription.userId,
@@ -107,6 +106,7 @@ const syncExpiredSubscriptions = async () => {
             break;
 
           case "canceled":
+          case "incomplete_expired":
           case "unpaid":
             // Subscription ended, need to downgrade
             newStatus = "CANCELED";
@@ -132,9 +132,10 @@ const syncExpiredSubscriptions = async () => {
             });
         }
 
-        // Update subscription in database
-        await prisma.subscription.update({
-          where: { id: subscription.id },
+        // Update subscription in database, unless something newer was saved while
+        // Stripe answered: then it waits for the next round
+        const { count: isSaved } = await prisma.subscription.updateMany({
+          where: { id: subscription.id, updatedAt: subscription.updatedAt },
           data: {
             status: newStatus,
             currentPeriodEnd: stripePeriodEnd,
@@ -142,6 +143,8 @@ const syncExpiredSubscriptions = async () => {
             lastEventId: `sync_${Date.now()}`,
           },
         });
+
+        if (!isSaved) continue;
 
         syncedCount++;
 
@@ -154,7 +157,9 @@ const syncExpiredSubscriptions = async () => {
 
           // Import executeDowngrade from subscription controller
           const { executeDowngrade } = require("../controllers/subscription");
-          await executeDowngrade(subscription.userId);
+          if (!(await executeDowngrade(subscription.userId, subscription.stripeSubscriptionId))) {
+            continue;
+          }
 
           // Log the downgrade
           await auditLog.logSubscriptionDowngraded(subscription.userId, {
@@ -209,7 +214,7 @@ const syncExpiredSubscriptions = async () => {
  */
 const retryFailedEvents = async () => {
   try {
-    const MAX_ATTEMPTS = 3;
+    const { processSavedEvent, MAX_ATTEMPTS } = require("../controllers/subscription");
 
     logger.info("[SYNC] Starting failed events retry");
 
@@ -243,61 +248,25 @@ const retryFailedEvents = async () => {
           attempts: event.attempts,
         });
 
-        // Update status to PROCESSING
-        await prisma.stripeEvent.update({
-          where: { id: event.id },
-          data: {
-            status: "PROCESSING",
-            attempts: event.attempts + 1,
-            lastAttemptAt: new Date(),
-          },
-        });
+        // The webhook and this job can coincide on the same event
+        if ((await processSavedEvent(event.payload)) !== "done") continue;
 
-        // Process the event using the existing webhook handlers
-        const { processWebhookEvent } = require("../controllers/subscription");
-        await processWebhookEvent(event.payload);
-
-        // Mark as processed
-        await prisma.stripeEvent.update({
-          where: { id: event.id },
-          data: {
-            status: "PROCESSED",
-            processedAt: new Date(),
-            error: null,
-          },
-        });
-
+        retriedCount++;
         successCount++;
         logger.info("[SYNC] Event retry succeeded", {
           eventId: event.stripeEventId,
           attempts: event.attempts + 1,
         });
       } catch (error) {
+        retriedCount++;
         failedCount++;
-
-        // Check if we've hit max attempts
-        const newAttempts = event.attempts + 1;
-        const newStatus =
-          newAttempts >= MAX_ATTEMPTS ? "DEAD_LETTER" : "FAILED";
-
-        await prisma.stripeEvent.update({
-          where: { id: event.id },
-          data: {
-            status: newStatus,
-            error: error.message,
-            lastAttemptAt: new Date(),
-          },
-        });
 
         logger.error("[SYNC] Event retry failed", {
           eventId: event.stripeEventId,
-          attempts: newAttempts,
-          newStatus: newStatus,
+          attempts: event.attempts + 1,
           error: error.message,
         });
       }
-
-      retriedCount++;
     }
 
     logger.info("[SYNC] Failed events retry completed", {
@@ -355,14 +324,12 @@ const checkStuckEvents = async () => {
       });
 
       // Mark stuck events as FAILED so they can be retried
+      const { markEventFailed } = require("../controllers/subscription");
       for (const event of stuckEvents) {
-        await prisma.stripeEvent.update({
-          where: { id: event.id },
-          data: {
-            status: "FAILED",
-            error: `Event stuck in ${event.status} state for over ${STUCK_THRESHOLD_MINUTES} minutes`,
-          },
-        });
+        await markEventFailed(
+          event,
+          `Event stuck in ${event.status} state for over ${STUCK_THRESHOLD_MINUTES} minutes`
+        );
       }
 
       logger.info("[SYNC] Marked stuck events as FAILED for retry", {

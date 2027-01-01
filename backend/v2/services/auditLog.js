@@ -123,8 +123,8 @@ const logPaymentFailed = async (userId, data) => {
 /**
  * Log payment success (especially after a failure)
  */
-const logPaymentSucceeded = async (userId, data) => {
-  await prisma.auditLog.create({
+const logPaymentSucceeded = async (userId, data, db = prisma) => {
+  await db.auditLog.create({
     data: {
       userId,
       eventType: 'PAYMENT_SUCCEEDED',
