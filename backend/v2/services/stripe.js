@@ -99,11 +99,49 @@ const constructWebhookEvent = (payload, signature) => {
   );
 };
 
+// Webhook notices arrive in the API version of the endpoint, not in the one this
+// file asks for. 2025-03-31 (basil) moved the two values below, so both places
+// are read:
+// https://docs.stripe.com/changelog/basil/2025-03-31/deprecate-subscription-current-period-start-and-end
+// https://docs.stripe.com/changelog/basil/2025-03-31/adds-new-parent-field-to-invoicing-objects
+
+/**
+ * When the paid period of a subscription ends
+ * @param {Object} subscription - Stripe subscription
+ * @returns {Date|null}
+ */
+const getPeriodEnd = (subscription) => {
+  const ends = [
+    subscription.current_period_end,
+    ...(subscription.items?.data || []).map((item) => item.current_period_end),
+  ].filter(Boolean);
+  return ends.length ? new Date(Math.max(...ends) * 1000) : null;
+};
+
+/** Id of something Stripe sends either as an id or as the whole object */
+const getId = (value) => (typeof value === 'string' ? value : value?.id) || null;
+
+/**
+ * Subscription an invoice belongs to
+ * @param {Object} invoice - Stripe invoice
+ * @returns {string|null} null if it does not come from a subscription
+ */
+const getInvoiceSubscriptionId = (invoice) =>
+  getId(invoice.parent?.subscription_details?.subscription) || getId(invoice.subscription);
+
 // Someone is waiting for the answer, so do not use the 80 seconds of the library
 const REQUEST_OPTIONS = { timeout: 10000, maxNetworkRetries: 1 };
 
 const hasEnded = (subscription) =>
   ['canceled', 'incomplete_expired'].includes(subscription.status);
+
+/**
+ * What Stripe says now about a subscription
+ * @param {string} subscriptionId - Stripe Subscription ID
+ * @returns {Promise<Object>} Stripe subscription
+ */
+const retrieveSubscription = (subscriptionId) =>
+  initializeStripe().subscriptions.retrieve(subscriptionId, {}, REQUEST_OPTIONS);
 
 /**
  * Cancel a subscription at period end. Safe to repeat.
@@ -131,11 +169,7 @@ const cancelSubscriptionAtPeriodEnd = async (subscriptionId) => {
   // Stripe refuses the change both for a subscription that already ended and for
   // one that never existed, so look at it to tell them apart.
   try {
-    const subscription = await stripeInstance.subscriptions.retrieve(
-      subscriptionId,
-      {},
-      REQUEST_OPTIONS
-    );
+    const subscription = await retrieveSubscription(subscriptionId);
     return hasEnded(subscription) ? 'canceled' : 'not_canceled';
   } catch (error) {
     if (error.code === 'resource_missing') return 'missing';
@@ -184,6 +218,11 @@ module.exports = {
   createCheckoutSession,
   createCustomerPortalSession,
   constructWebhookEvent,
+  getId,
+  getInvoiceSubscriptionId,
+  getPeriodEnd,
+  hasEnded,
+  retrieveSubscription,
   cancelSubscriptionAtPeriodEnd,
   cancelSubscriptionImmediately,
   reactivateSubscription,

@@ -144,13 +144,14 @@ const security = (message, meta = {}) => {
  */
 const http = (req, res, duration) => {
   const { sanitizeIp } = require('./logSanitizer');
+  const { getClientIp } = require('./clientIp');
 
   const logData = {
     method: req.method,
     url: req.url,
     status: res.statusCode,
     duration: `${duration}ms`,
-    ip: sanitizeIp(req.ip),
+    ip: sanitizeIp(getClientIp(req)),
     userAgent: req.headers['user-agent'] || 'unknown',
     type: 'HTTP',
   };

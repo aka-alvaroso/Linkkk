@@ -2,6 +2,7 @@ const rateLimit = require("express-rate-limit");
 const { errorResponse } = require("../utils/response");
 const ERRORS = require("../constants/errorCodes");
 const config = require("../config/environment");
+const { visitorKey } = require("../utils/clientIp");
 
 // Handler simple para rate limiting
 const rateLimitHandler = (req, res, next, options) => {
@@ -16,7 +17,7 @@ const authLimiter = rateLimit({
   // SECURITY: Use only IP for rate limiting (VUL-006 fix)
   // User-Agent can be easily spoofed to bypass limits
   keyGenerator: (req) => {
-    return req.ip;
+    return visitorKey(req);
   },
   handler: rateLimitHandler,
 });
@@ -30,7 +31,7 @@ const validateLimiter = rateLimit({
   max: config.env.isDevelopment ? 1000 : 60, // 60 in prod (~4 validations/min)
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req) => req.ip,
+  keyGenerator: visitorKey,
   handler: rateLimitHandler,
 });
 
@@ -41,7 +42,7 @@ const loginLimiter = rateLimit({
   legacyHeaders: false,
   keyGenerator: (req) => {
     const identifier = req.body?.usernameOrEmail || "";
-    return req.ip + ":" + identifier;
+    return visitorKey(req) + ":" + identifier;
   },
   handler: rateLimitHandler,
 });
@@ -51,7 +52,7 @@ const registerLimiter = rateLimit({
   max: config.env.isDevelopment ? 1000 :5,
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req) => req.ip,
+  keyGenerator: visitorKey,
   handler: rateLimitHandler,
 });
 
@@ -60,7 +61,7 @@ const guestLimiter = rateLimit({
   max: config.env.isDevelopment ? 1000 :10,
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req) => req.ip,
+  keyGenerator: visitorKey,
   handler: rateLimitHandler,
 });
 
@@ -70,7 +71,7 @@ const createLinkLimiter = rateLimit({
   max: config.env.isDevelopment ? 1000 :50,
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req) => req.ip,
+  keyGenerator: visitorKey,
   handler: rateLimitHandler,
 });
 
@@ -79,7 +80,7 @@ const updateLinkLimiter = rateLimit({
   max: config.env.isDevelopment ? 1000 :50,
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req) => req.ip,
+  keyGenerator: visitorKey,
   handler: rateLimitHandler,
 });
 
@@ -88,7 +89,7 @@ const getLinksLimiter = rateLimit({
   max: config.env.isDevelopment ? 1000 :100,
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req) => req.ip,
+  keyGenerator: visitorKey,
   handler: rateLimitHandler,
 });
 
@@ -97,7 +98,7 @@ const linkValidatorLimiter = rateLimit({
   max: config.env.isDevelopment ? 1000 :50,
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req) => req.ip,
+  keyGenerator: visitorKey,
   handler: rateLimitHandler,
 });
 
@@ -111,7 +112,7 @@ const passwordVerifyLimiter = rateLimit({
   legacyHeaders: false,
   keyGenerator: (req) => {
     const shortUrl = req.params.shortUrl || "";
-    return req.ip + ":" + shortUrl;
+    return visitorKey(req) + ":" + shortUrl;
   },
   handler: rateLimitHandler,
 });
@@ -142,7 +143,7 @@ const getLinkAccessesLimiter = rateLimit({
   max: config.env.isDevelopment ? 1000 :100,
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req) => req.ip,
+  keyGenerator: visitorKey,
   handler: rateLimitHandler,
 });
 
@@ -156,7 +157,7 @@ const oauthLimiter = rateLimit({
   max: config.env.isDevelopment ? 1000 : 30, // 30 OAuth attempts per 15 min
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req) => req.ip,
+  keyGenerator: visitorKey,
   handler: rateLimitHandler,
 });
 
@@ -166,7 +167,7 @@ const createRuleLimiter = rateLimit({
   max: config.env.isDevelopment ? 1000 :100,
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req) => req.ip + ":" + (req.user?.id || req.guest?.guestSessionId),
+  keyGenerator: (req) => visitorKey(req) + ":" + (req.user?.id || req.guest?.guestSessionId),
   handler: rateLimitHandler,
 });
 
@@ -175,7 +176,7 @@ const updateRuleLimiter = rateLimit({
   max: config.env.isDevelopment ? 1000 :200,
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req) => req.ip + ":" + (req.user?.id || req.guest?.guestSessionId),
+  keyGenerator: (req) => visitorKey(req) + ":" + (req.user?.id || req.guest?.guestSessionId),
   handler: rateLimitHandler,
 });
 
@@ -184,7 +185,7 @@ const deleteRuleLimiter = rateLimit({
   max: config.env.isDevelopment ? 1000 :200,
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req) => req.ip + ":" + (req.user?.id || req.guest?.guestSessionId),
+  keyGenerator: (req) => visitorKey(req) + ":" + (req.user?.id || req.guest?.guestSessionId),
   handler: rateLimitHandler,
 });
 
@@ -194,7 +195,7 @@ const createTagLimiter = rateLimit({
   max: config.env.isDevelopment ? 1000 : 60,
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req) => req.ip + ":" + (req.user?.id || "anon"),
+  keyGenerator: (req) => visitorKey(req) + ":" + (req.user?.id || "anon"),
   handler: rateLimitHandler,
 });
 
@@ -203,7 +204,7 @@ const updateTagLimiter = rateLimit({
   max: config.env.isDevelopment ? 1000 : 120,
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req) => req.ip + ":" + (req.user?.id || "anon"),
+  keyGenerator: (req) => visitorKey(req) + ":" + (req.user?.id || "anon"),
   handler: rateLimitHandler,
 });
 
@@ -212,7 +213,7 @@ const createGroupLimiter = rateLimit({
   max: config.env.isDevelopment ? 1000 : 30,
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req) => req.ip + ":" + (req.user?.id || "anon"),
+  keyGenerator: (req) => visitorKey(req) + ":" + (req.user?.id || "anon"),
   handler: rateLimitHandler,
 });
 
@@ -221,7 +222,7 @@ const updateGroupLimiter = rateLimit({
   max: config.env.isDevelopment ? 1000 : 120,
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req) => req.ip + ":" + (req.user?.id || "anon"),
+  keyGenerator: (req) => visitorKey(req) + ":" + (req.user?.id || "anon"),
   handler: rateLimitHandler,
 });
 
@@ -230,7 +231,7 @@ const feedbackLimiter = rateLimit({
   max: config.env.isDevelopment ? 1000 : 10,
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req) => req.ip,
+  keyGenerator: visitorKey,
   handler: rateLimitHandler,
 });
 
@@ -242,7 +243,7 @@ const redirectLimiter = rateLimit({
   max: config.env.isDevelopment ? 10000 : 120, // 2 redirects/sec per IP
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req) => req.ip,
+  keyGenerator: visitorKey,
   handler: (req, res) => {
     const shortUrl = req.params.shortUrl || "";
     return res.redirect(302, `${config.frontend.url}/429?url=${shortUrl}`);
@@ -255,7 +256,8 @@ const logoUploadLimiter = rateLimit({
   max: config.env.isDevelopment ? 100 : 10, // 10 uploads per hour in production
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req) => req.ip + ':' + (req.user?.id || 'anonymous'),
+  // Only for signed-in accounts (authUser runs first), so the account is enough
+  keyGenerator: (req) => `user:${req.user.id}`,
   handler: rateLimitHandler,
 });
 
@@ -266,7 +268,7 @@ const forgotPasswordLimiter = rateLimit({
   max: config.env.isDevelopment ? 1000 : 5,
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req) => req.ip,
+  keyGenerator: visitorKey,
   handler: rateLimitHandler,
 });
 
@@ -286,7 +288,7 @@ const resetPasswordLimiter = rateLimit({
   max: config.env.isDevelopment ? 1000 : 10,
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req) => req.ip,
+  keyGenerator: visitorKey,
   handler: rateLimitHandler,
 });
 
