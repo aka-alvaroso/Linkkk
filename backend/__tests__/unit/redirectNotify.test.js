@@ -5,6 +5,7 @@
 jest.mock("../../v2/config/environment", () => ({
   frontend: { url: "http://frontend.test" },
   nodeEnv: "test",
+  env: {},
   security: { trustedProxies: [] },
 }));
 jest.mock("../../v2/prisma/client", () => ({

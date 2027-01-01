@@ -9,10 +9,12 @@ const logger = require("../utils/logger");
 const config = require("../config/environment");
 
 const { defineCountry, defineIsVPN, defineIsDatacenter } = require("../utils/access");
-const { getClientIp } = require("../utils/clientIp");
+const { getClientIp, visitorKey } = require("../utils/clientIp");
 const { recordHit } = require("../utils/burstTracker");
 const { evaluateLinkRules, detectDevice } = require("../utils/linkRulesEngine");
 const { comparePassword } = require("../utils/password");
+const { tryPassword } = require("../utils/passwordAttempts");
+const { createQuota } = require("../utils/quota");
 const { sanitizeQueryParams, extractUtm, escapeParamForHtml } = require("../utils/queryParamsSanitizer");
 const { forwardedUrl } = require("../utils/forwardParams");
 const { toStorableText } = require("../utils/text");
@@ -122,6 +124,33 @@ const saveAccess = async (
   }
 };
 
+/** Who the checks and the notifications of a link count for. */
+const ownerKey = ({ id, userId, guestSessionId }) => {
+  if (userId) return `user:${userId}`;
+  // The guest session of an old link may be gone
+  return guestSessionId ? `guest:${guestSessionId}` : `link:${id}`;
+};
+
+// Requests to other addresses in a minute, for each link and for all the links
+// of an account. The ones over it are dropped, and the visit goes on.
+const MINUTE = { windowMs: 60 * 1000 };
+const webhooksOfLink = { max: 60, sent: createQuota({ ...MINUTE, max: 60 }) };
+const webhooksOfOwner = { max: 120, sent: createQuota({ ...MINUTE, max: 120 }) };
+
+const canSendWebhook = (link) => {
+  const fits = ({ max, sent }, key) => {
+    const count = sent.add(key);
+    if (count === max + 1) {
+      logger.warn("[NOTIFY] Too many webhooks, dropping the rest of this minute", {
+        shortUrl: link.shortUrl,
+        max,
+      });
+    }
+    return count <= max;
+  };
+  return fits(webhooksOfLink, link.id) && fits(webhooksOfOwner, ownerKey(link));
+};
+
 /**
  * Sends the non-terminal `notify` actions collected by evaluateLinkRules:
  * webhook (SSRF-validated) and/or owner email. Fire-and-forget — failures are
@@ -146,7 +175,7 @@ const sendNotifications = (
           webhookUrl: notification.webhookUrl,
           shortUrl: link.shortUrl,
         });
-      } else {
+      } else if (canSendWebhook(link)) {
         const webhookPayload = {
           event: "link_accessed",
           link: {
@@ -216,11 +245,15 @@ const sendNotifications = (
 
 /**
  * Checks a destination against Google Safe Browsing before it is saved.
- * Returns the threats when the URL is flagged (and alerts the admin), or null
+ * Returns the error to answer with when it can't be used: it is flagged (the
+ * admin is alerted) or the account has asked about too many today. Returns null
  * when it's clean or the check couldn't run (fail-open).
  */
-const findDestinationThreats = async (longUrl, { owner, stage, shortUrl }) => {
-  const result = await safeBrowsing.checkUrl(longUrl);
+const findDestinationError = async (longUrl, { owner, guest, stage, shortUrl }) => {
+  const result = await safeBrowsing.checkUrl(longUrl, {
+    account: ownerKey({ userId: owner?.id, guestSessionId: guest?.guestSessionId }),
+  });
+  if (result.skipped === "account_quota") return ERRORS.DESTINATION_CHECK_LIMIT_EXCEEDED;
   if (!result.flagged) return null;
 
   logger.warn("[SECURITY] Unsafe destination refused", {
@@ -232,7 +265,7 @@ const findDestinationThreats = async (longUrl, { owner, stage, shortUrl }) => {
   telegramService
     .notifyUnsafeUrl(owner, { stage, shortUrl, longUrl, threats: result.threats })
     .catch(() => {});
-  return result.threats;
+  return ERRORS.UNSAFE_DESTINATION_URL;
 };
 
 /**
@@ -315,9 +348,8 @@ const createLink = async (req, res) => {
     }
   }
 
-  if (await findDestinationThreats(longUrl, { owner: user, stage: "create" })) {
-    return errorResponse(res, ERRORS.UNSAFE_DESTINATION_URL);
-  }
+  const destinationError = await findDestinationError(longUrl, { owner: user, guest, stage: "create" });
+  if (destinationError) return errorResponse(res, destinationError);
 
   const shortUrl = customSuffix || (await generateShortCode());
 
@@ -557,12 +589,10 @@ const updateLink = async (req, res) => {
     }
 
     const destinationChanged = longUrl !== undefined && longUrl !== existingLink.longUrl;
-    if (
+    const destinationError =
       destinationChanged &&
-      (await findDestinationThreats(longUrl, { owner: user, stage: "update", shortUrl }))
-    ) {
-      return errorResponse(res, ERRORS.UNSAFE_DESTINATION_URL);
-    }
+      (await findDestinationError(longUrl, { owner: user, guest, stage: "update", shortUrl }));
+    if (destinationError) return errorResponse(res, destinationError);
 
     const updateData = {};
     if (longUrl !== undefined) updateData.longUrl = longUrl;
@@ -697,20 +727,33 @@ const generateShortCode = async () => {
   return shortCode;
 };
 
+// `reason` is shown as it is; `notice` is one the page has in its languages
+const blockedPage = (shortUrl, { reason, notice }) =>
+  `${config.frontend.url}/blocked?url=${shortUrl}&` +
+  (notice ? `notice=${notice}` : `reason=${encodeURIComponent(reason)}`);
+
 // Keys the password page already uses for its own state
 const GATE_PAGE_KEYS = new Set(["shortUrl", "hint"]);
 
 /**
- * Redirect-time Safe Browsing check. Alerts the admin at most once per
+ * Redirect-time Safe Browsing check. Returns what the page that stops the visitor
+ * has to say when the link can't lead there, or null. Alerts the admin at most once per
  * link per cooldown, so a flagged link being hammered doesn't flood Telegram.
  */
 const UNSAFE_REDIRECT_ALERT_COOLDOWN_MS = 6 * 60 * 60 * 1000;
 const unsafeRedirectAlertedAt = new Map();
 
-const findRedirectThreats = async (link, target) => {
+const findStop = async (link, target) => {
   if (process.env.SAFE_BROWSING_CHECK_ON_REDIRECT === "false") return null;
   const timeoutMs = parseInt(process.env.SAFE_BROWSING_REDIRECT_TIMEOUT_MS, 10) || 800;
-  const result = await safeBrowsing.checkUrl(target, { timeoutMs });
+  const result = await safeBrowsing.checkUrl(target, {
+    timeoutMs,
+    account: ownerKey(link),
+    visit: true,
+  });
+  // The destination of the link was checked when it was saved, but the ones of its
+  // rules were not: letting those through would make the limit a way around the check
+  if (result.skipped === "account_quota" && target !== link.longUrl) return { notice: "unchecked" };
   if (!result.flagged) return null;
 
   const now = Date.now();
@@ -731,7 +774,7 @@ const findRedirectThreats = async (link, target) => {
       })
       .catch(() => {});
   }
-  return result.threats;
+  return { reason: "This link leads to a site flagged as unsafe" };
 };
 
 /**
@@ -908,7 +951,7 @@ const redirectLink = async (req, res) => {
       const reachesDestination = action.type !== "block" && action.type !== "password_gate";
       const unsafe =
         reachesDestination &&
-        !!(await findRedirectThreats(
+        (await findStop(
           link,
           action.type === "redirect" && action.url ? action.url : link.longUrl,
         ));
@@ -929,11 +972,7 @@ const redirectLink = async (req, res) => {
     );
 
     if (unsafe) {
-      return res.redirect(
-        `${config.frontend.url}/blocked?url=${shortUrl}&reason=${encodeURIComponent(
-          "This link leads to a site flagged as unsafe",
-        )}`,
-      );
+      return res.redirect(blockedPage(shortUrl, unsafe));
     }
 
     // Bots/crawlers never get redirected — they get a metadata preview page
@@ -1214,9 +1253,15 @@ const verifyPasswordGate = async (req, res) => {
     }
 
     // Verify password
-    const isValid = await comparePassword(password, passwordHash);
+    const attempt = await tryPassword({
+      linkId: link.id,
+      address: visitorKey(req),
+      compare: () => comparePassword(password, passwordHash),
+    });
 
-    if (!isValid) {
+    if (attempt === "address_limit") return errorResponse(res, ERRORS.RATE_LIMIT_EXCEEDED);
+    if (attempt === "link_limit") return errorResponse(res, ERRORS.PASSWORD_VERIFY_LIMIT_EXCEEDED);
+    if (attempt === "wrong") {
       // Use same generic error for invalid password
       return errorResponse(res, GENERIC_ACCESS_DENIED);
     }
@@ -1247,7 +1292,7 @@ const verifyPasswordGate = async (req, res) => {
       const { allowed, action } = evaluation;
       const url = (action.type === "redirect" && action.url) || link.longUrl;
       // Same Safe Browsing re-check as the plain redirect
-      const unsafe = allowed && !!(await findRedirectThreats(link, url));
+      const unsafe = allowed && (await findStop(link, url));
 
       return { ...evaluation, seenLink, url, unsafe, enters: allowed && !unsafe };
     };
@@ -1277,8 +1322,7 @@ const verifyPasswordGate = async (req, res) => {
       finalUrl = forwardedUrl(link, url, queryParams);
       await trackAccess(link, visit, counters);
     } else {
-      const reason = unsafe ? "This link leads to a site flagged as unsafe" : action.reason || "";
-      finalUrl = `${config.frontend.url}/blocked?url=${shortUrl}&reason=${encodeURIComponent(reason)}`;
+      finalUrl = blockedPage(shortUrl, unsafe || { reason: action.reason || "" });
       // Detected bots are never saved (redirectLink answers them earlier)
       if (!unsafe && !isBot) {
         await trackBlockedAccess(link, { ...visit, blockLabel });

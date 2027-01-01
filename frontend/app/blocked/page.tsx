@@ -11,7 +11,9 @@ export default function BlockedPage() {
   const t = useTranslations('PageBlocked');
   const searchParams = useSearchParams();
   const shortUrl = searchParams.get('url');
-  const reason = searchParams.get('reason');
+  const reason = searchParams.get('notice') === 'unchecked'
+    ? t('unchecked')
+    : searchParams.get('reason');
 
   return (
     <RouteGuard type="public" title={`${t('title')} - Linkkk`}>

@@ -259,6 +259,9 @@ export default function LinkEditor({ open, onClose, link, variant = 'drawer', on
                 } else if (response.errorCode === 'UNSAFE_DESTINATION_URL') {
                     reason = t('toastUnsafeDestination');
                     toast.error(t('toastUpdateFailed'), { description: reason });
+                } else if (response.errorCode === 'DESTINATION_CHECK_LIMIT_EXCEEDED') {
+                    reason = t('toastTooManyDestinations');
+                    toast.error(t('toastUpdateFailed'), { description: reason });
                 } else if (response.errorCode === 'UNAUTHORIZED') {
                     reason = t('toastSessionExpiredDesc');
                     toast.error(t('toastSessionExpired'), { description: reason });

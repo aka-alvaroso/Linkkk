@@ -466,6 +466,22 @@ async function notifyBlockedAccessLimit(limit) {
   return sendMessage(message);
 }
 
+/**
+ * The checks of destinations are close to the daily quota Google gives us.
+ */
+async function notifySafeBrowsingQuota(count) {
+  const message = `
+🛡️ <b>Cupo de Google Safe Browsing casi agotado</b>
+
+🔢 <b>Consultas en 24 horas:</b> ${count}
+🕐 ${formatDate(new Date())}
+
+ℹ️ Si el cupo se agota, las direcciones nuevas pasan sin comprobar hasta que se renueve.
+  `.trim();
+
+  return sendMessage(message);
+}
+
 // ============================================================================
 // WEBHOOK NOTIFICATIONS
 // ============================================================================
@@ -672,6 +688,7 @@ module.exports = {
   notifySuspiciousDestination,
   notifyLinkBurst,
   notifyBlockedAccessLimit,
+  notifySafeBrowsingQuota,
 
   // Webhook notifications
   notifyWebhookReceived,

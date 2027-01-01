@@ -3,6 +3,7 @@ const QRCode = require("qrcode");
 const { qrConfigSchema } = require("../validators/qr");
 const { successResponse, errorResponse } = require("../utils/response");
 const ERRORS = require("../constants/errorCodes");
+const { takeImage } = require("../utils/imageQuota");
 const logger = require("../utils/logger");
 const config = require("../config/environment");
 const { uploadLogo, deleteLogo } = require("../services/cloudinary");
@@ -148,6 +149,10 @@ const uploadQRLogo = async (req, res) => {
 
     if (link.userId !== user.id) {
       return errorResponse(res, ERRORS.LINK_ACCESS_DENIED);
+    }
+
+    if (!takeImage(user.id)) {
+      return errorResponse(res, ERRORS.UPLOAD_DAY_LIMIT_EXCEEDED);
     }
 
     // Upload to Cloudinary
