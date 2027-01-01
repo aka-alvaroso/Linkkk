@@ -1,0 +1,27 @@
+# Para los cambios que pueden perder datos hasta que alguien los revise y ponga
+# la etiqueta "delicado-revisado". Cada commit nuevo obliga a ponerla otra vez.
+name: Cambios delicados
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+jobs:
+  delicados:
+    name: Cambios delicados
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: bash .github/scripts/cambios-delicados.sh "$BASE" "$HEAD"
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          # Al abrir, reabrir o subir commits, la etiqueta puede ser de una versión anterior
+          REVIEWED: ${{ contains(fromJSON('["labeled", "unlabeled"]'), github.event.action) && contains(github.event.pull_request.labels.*.name, 'delicado-revisado') }}

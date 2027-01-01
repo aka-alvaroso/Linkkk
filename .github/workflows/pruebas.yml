@@ -1,0 +1,182 @@
+# Lo que tiene que pasar cada cambio. No despliega nada y no usa claves:
+# todos los valores de aquí son inventados.
+name: Pruebas
+
+on:
+  pull_request:
+  push:
+    branches: [main, pre-release]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pruebas-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  DATABASE_URL: postgresql://pruebas:pruebas@127.0.0.1:5432/linkkk_test
+  V2_AUTH_SECRET_KEY: inventada-solo-para-pruebas-inventada-solo-para-pruebas-inventada-1
+  V2_GUEST_SECRET_KEY: inventada-solo-para-pruebas-inventada-solo-para-pruebas-inventada-2
+  SCHEMA: v2/prisma/schema.prisma
+
+jobs:
+  servidor:
+    name: Servidor
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres: &postgres
+        image: postgres:16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
+        env:
+          POSTGRES_USER: pruebas
+          POSTGRES_PASSWORD: pruebas
+          POSTGRES_DB: linkkk_test
+        ports: ["127.0.0.1:5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U pruebas -d linkkk_test"
+          --health-interval 2s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: backend/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: backend/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec prisma generate --schema "$SCHEMA"
+      - name: Aplicar las migraciones en una base vacía
+        run: pnpm exec prisma migrate deploy --schema "$SCHEMA"
+      - name: El esquema y las migraciones dicen lo mismo
+        run: pnpm exec prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel "$SCHEMA" --exit-code
+      - run: pnpm test
+
+  web:
+    name: Web
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      NEXT_PUBLIC_API_URL: https://api.example.com
+      NEXT_TELEMETRY_DISABLED: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: frontend/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - name: Compilar y comprobar los tipos
+        run: pnpm build
+
+  # Si hay que volver a la versión publicada, tiene que funcionar con la base ya
+  # migrada. La versión publicada es hoy la de main.
+  vuelta-atras:
+    name: Vuelta atrás
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres: *postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: nueva
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: main
+          path: publicada
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: nueva/backend/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: "*/backend/pnpm-lock.yaml"
+      - name: Base de la versión publicada
+        working-directory: publicada/backend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec prisma generate --schema "$SCHEMA"
+          pnpm exec prisma migrate deploy --schema "$SCHEMA"
+      - name: Migrarla a la versión nueva
+        working-directory: nueva/backend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec prisma migrate deploy --schema "$SCHEMA"
+      - name: La versión publicada sigue funcionando
+        working-directory: publicada/backend
+        run: pnpm test linkRulesIntegration auth.test group.test tag.test
+
+  dependencias:
+    name: Dependencias
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # Solo mira lo que añade el cambio
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+
+  claves:
+    name: Claves
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      VERSION: 8.30.1
+      SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+      BASE: ${{ github.event.pull_request.base.sha }}
+      HEAD: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Descargar gitleaks y comprobar que es el original
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/gitleaks.tar.gz" "https://github.com/gitleaks/gitleaks/releases/download/v$VERSION/gitleaks_${VERSION}_linux_x64.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+      - name: Buscar claves en los commits del cambio, sin mostrarlas
+        run: |
+          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --log-opts="$BASE..$HEAD" .
+
+  # La única que se exige en GitHub: así se pueden añadir pruebas sin tocar los ajustes
+  puerta:
+    name: Pruebas en verde
+    if: always()
+    needs: [servidor, web, vuelta-atras, dependencias, claves]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Todo ha pasado
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+          # Dependencias y claves solo se miran en los PR
+          ALLOWED: ${{ github.event_name == 'pull_request' && 'success' || 'success skipped' }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do
+            [[ " $ALLOWED " == *" $result "* ]] || exit 1
+          done
