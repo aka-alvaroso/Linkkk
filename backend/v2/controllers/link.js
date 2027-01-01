@@ -8,7 +8,8 @@ const ERRORS = require("../constants/errorCodes");
 const logger = require("../utils/logger");
 const config = require("../config/environment");
 
-const { defineCountry, defineIsVPN, defineIsDatacenter, getClientIp } = require("../utils/access");
+const { defineCountry, defineIsVPN, defineIsDatacenter } = require("../utils/access");
+const { getClientIp } = require("../utils/clientIp");
 const { recordHit } = require("../utils/burstTracker");
 const { evaluateLinkRules, detectDevice } = require("../utils/linkRulesEngine");
 const { comparePassword } = require("../utils/password");

@@ -7,6 +7,7 @@
  */
 
 const crypto = require('crypto');
+const { getClientIp } = require('./clientIp');
 
 /**
  * Hash a value using SHA-256
@@ -69,7 +70,7 @@ const sanitizeRequest = (req) => {
   return {
     method: req.method,
     url: req.url,
-    ip: sanitizeIp(req.ip),
+    ip: sanitizeIp(getClientIp(req)),
     userId: req.user?.id || null,
     guestId: req.guest?.guestSessionId || null,
     userAgent: req.headers['user-agent'] || null,
@@ -89,7 +90,7 @@ const sanitizeError = (err, req) => {
     code: err.code,
     url: req.url,
     method: req.method,
-    ip: sanitizeIp(req.ip),
+    ip: sanitizeIp(getClientIp(req)),
     userId: req.user?.id || null,
     guestId: req.guest?.guestSessionId || null,
   };

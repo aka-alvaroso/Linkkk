@@ -14,6 +14,7 @@ jest.mock('../v2/utils/access', () => ({
 
 const request = require('supertest');
 const { app, createTestUser, createTestLink, createGuestSession, prisma } = require('./helpers');
+const { throughCloudflare } = require('./throughCloudflare');
 const { hashPassword } = require('../v2/utils/password');
 const { claimBlockedAccess, _reset } = require('../v2/utils/blockedAccessQuota');
 const broadcaster = require('../v2/realtime/broadcaster');
@@ -58,18 +59,17 @@ describe('Blocked accesses', () => {
     });
   };
 
-  // The test client is a loopback proxy, so the visitor's IP comes from this header
   const visit = (link, { ip = '203.0.113.77', userAgent = BROWSER_UA, query = '' } = {}) =>
     request(app)
       .get(`/r/${link.shortUrl}${query}`)
       .set('User-Agent', userAgent)
-      .set('CF-Connecting-IP', ip);
+      .set(throughCloudflare(ip));
 
   const unlock = (link, password = PASSWORD, userAgent = BROWSER_UA) =>
     request(app)
       .post(`/link/${link.shortUrl}/verify-password`)
       .set('User-Agent', userAgent)
-      .set('CF-Connecting-IP', '203.0.113.77')
+      .set(throughCloudflare('203.0.113.77'))
       .send({ password });
 
   const list = (link, authToken = token) =>

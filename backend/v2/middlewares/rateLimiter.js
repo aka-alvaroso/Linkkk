@@ -4,6 +4,8 @@
  */
 
 const rateLimit = require('express-rate-limit');
+const { getClientIp, visitorKey } = require('../utils/clientIp');
+const { sanitizeIp } = require('../utils/logSanitizer');
 
 /**
  * Rate limiter for subscription/payment endpoints
@@ -28,14 +30,14 @@ const subscriptionRateLimiter = rateLimit({
   // Key generator: Use IP + userId for authenticated users
   keyGenerator: (req) => {
     if (req.user && req.user.id) {
-      return `subscription_${req.ip}_${req.user.id}`;
+      return `subscription_${visitorKey(req)}_${req.user.id}`;
     }
-    return `subscription_${req.ip}`;
+    return `subscription_${visitorKey(req)}`;
   },
 
   // Custom handler for when limit is exceeded
   handler: (req, res) => {
-    console.log(`⚠️ Rate limit exceeded for ${req.ip} on ${req.path}`);
+    console.log(`⚠️ Rate limit exceeded for ${sanitizeIp(getClientIp(req))} on ${req.path}`);
 
     return res.status(429).json({
       success: false,
@@ -68,13 +70,13 @@ const subscriptionStatusRateLimiter = rateLimit({
 
   keyGenerator: (req) => {
     if (req.user && req.user.id) {
-      return `status_${req.ip}_${req.user.id}`;
+      return `status_${visitorKey(req)}_${req.user.id}`;
     }
-    return `status_${req.ip}`;
+    return `status_${visitorKey(req)}`;
   },
 
   handler: (req, res) => {
-    console.log(`⚠️ Rate limit exceeded for ${req.ip} on status check`);
+    console.log(`⚠️ Rate limit exceeded for ${sanitizeIp(getClientIp(req))} on status check`);
 
     return res.status(429).json({
       success: false,
