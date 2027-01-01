@@ -29,7 +29,7 @@ export const DEFAULT_QR_CONFIG: QRConfig = {
   foregroundColor: '#000000',
   backgroundColor: '#FFFFFF',
   logoUrl: null,
-  logoSize: 0.4,
+  logoSize: 0.35,
   dotsStyle: 'square',
   cornersStyle: 'square',
 };

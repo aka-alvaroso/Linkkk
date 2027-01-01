@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useRef, useCallback } from 'react';
+import React, { useState, useRef, useCallback, useEffect } from 'react';
 import * as motion from 'motion/react-client';
 import { TbUpload, TbLink, TbX, TbPhoto, TbAlertCircle } from 'react-icons/tb';
 import Button from '@/app/components/ui/Button/Button';
@@ -9,6 +9,8 @@ import { qrService } from '@/app/services/api/qrService';
 import { useToast } from '@/app/hooks/useToast';
 import { useTranslations } from 'next-intl';
 import { cn } from '@/app/utils/cn';
+import { HttpError } from '@/app/utils/errors';
+import { LOGO_FILE, uploadErrorKey, dimensionsErrorKey } from '@/app/utils/qrLogo';
 
 interface LogoUploaderProps {
   shortUrl: string;
@@ -24,7 +26,27 @@ const ALLOWED_TYPES = [
   'image/gif',
   'image/webp',
 ];
-const MAX_SIZE = 2 * 1024 * 1024; // 2MB
+
+const imageSizeError = async (file: File): Promise<string | null> => {
+  try {
+    const bitmap = await createImageBitmap(file);
+    const key = dimensionsErrorKey(bitmap.width, bitmap.height);
+    bitmap.close();
+    return key;
+  } catch {
+    return 'invalidType';
+  }
+};
+
+// The QR draws the logo on a canvas, so the image host has to allow that (CORS)
+const canDrawImage = (url: string): Promise<boolean> =>
+  new Promise((resolve) => {
+    const image = new Image();
+    image.crossOrigin = 'anonymous';
+    image.onload = () => resolve(true);
+    image.onerror = () => resolve(false);
+    image.src = url;
+  });
 
 export default function LogoUploader({
   shortUrl,
@@ -44,11 +66,16 @@ export default function LogoUploader({
   const [dragActive, setDragActive] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Reset and cancel change the logo from outside
+  useEffect(() => {
+    setUrlInput(currentLogoUrl || '');
+  }, [currentLogoUrl]);
+
   const validateFile = (file: File): string | null => {
     if (!ALLOWED_TYPES.includes(file.type)) {
       return t('logoUpload.invalidType');
     }
-    if (file.size > MAX_SIZE) {
+    if (file.size > LOGO_FILE.maxBytes) {
       return t('logoUpload.fileTooLarge');
     }
     return null;
@@ -58,7 +85,8 @@ export default function LogoUploader({
     async (file: File) => {
       setError(null);
 
-      const validationError = validateFile(file);
+      const sizeKey = validateFile(file) ? null : await imageSizeError(file);
+      const validationError = validateFile(file) ?? (sizeKey && t(`logoUpload.${sizeKey}`));
       if (validationError) {
         setError(validationError);
         return;
@@ -74,13 +102,14 @@ export default function LogoUploader({
         toast.success(t('logoUpload.success'));
         setPreviewUrl(null);
       } catch (err) {
-        const message =
-          err instanceof Error ? err.message : t('logoUpload.failed');
-        setError(message);
+        // The server answers in English: show our own text for its error code
+        setError(t(`logoUpload.${uploadErrorKey(err instanceof HttpError ? err.code : undefined)}`));
         setPreviewUrl(null);
       } finally {
         setIsUploading(false);
         URL.revokeObjectURL(objectUrl);
+        // Lets the same file be picked again after an error
+        if (fileInputRef.current) fileInputRef.current.value = '';
       }
     },
     [shortUrl, onLogoChange, toast, t]
@@ -115,7 +144,7 @@ export default function LogoUploader({
     }
   };
 
-  const handleUrlSubmit = () => {
+  const handleUrlSubmit = async () => {
     if (!urlInput.trim()) {
       onLogoChange(null);
       return;
@@ -125,6 +154,10 @@ export default function LogoUploader({
       const url = new URL(urlInput);
       if (url.protocol !== 'https:') {
         setError(t('logoUpload.httpsRequired'));
+        return;
+      }
+      if (!(await canDrawImage(urlInput))) {
+        setError(t('logoUpload.notLoadable'));
         return;
       }
       onLogoChange(urlInput);
@@ -219,7 +252,7 @@ export default function LogoUploader({
             <div className="flex flex-col items-center gap-3">
               <img
                 src={previewUrl}
-                alt="Preview"
+                alt={t('logoUrl')}
                 className="w-20 h-20 object-contain rounded-lg"
               />
               {isUploading && (
@@ -250,7 +283,7 @@ export default function LogoUploader({
                 </p>
               </div>
               <p className="text-xs text-dark/70">
-                PNG, JPG, GIF, WEBP - Max 2MB - Min 150x150px
+                {t('logoUpload.hint')}
               </p>
             </div>
           )}
@@ -307,7 +340,7 @@ export default function LogoUploader({
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.16, duration: 0.3, ease: "backInOut" }}
             src={currentLogoUrl}
-            alt="Current logo"
+            alt={t('logoUrl')}
             className="w-10 h-10 object-contain rounded-lg bg-white"
           />
           <motion.span

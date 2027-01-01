@@ -22,6 +22,7 @@ const safeBrowsing = require("../services/safeBrowsing");
 const { freeHostWarning, accountAgeDays } = require("../utils/linkAbuse");
 const { recordLinkHit } = require("../utils/linkBurstAlert");
 const { trackBlockedAccess } = require("../utils/blockedAccess");
+const { hasVisitLimit, withTotalVisits, admitVisit } = require("../utils/visitLimit");
 const {
   DEFAULT_OG_TITLE,
   DEFAULT_OG_DESCRIPTION,
@@ -43,10 +44,13 @@ const MAX_STORED_USER_AGENT = 512;
  *
  * Never throws: a visit that can't be saved is logged, and the visitor still
  * reaches the destination.
+ *
+ * `counters` are the ones admitVisit returns for links with a visit limit: the
+ * visit is already counted there, so only its details are left to save.
  */
-const trackAccess = async (link, visit) => {
+const trackAccess = async (link, visit, counters) => {
   try {
-    await saveAccess(link, visit);
+    await saveAccess(link, visit, counters);
   } catch (error) {
     logger.error("Failed to save access", {
       shortUrl: link.shortUrl,
@@ -55,30 +59,38 @@ const trackAccess = async (link, visit) => {
   }
 };
 
-const saveAccess = async (link, { userAgent, ip, country, isVpn, isBot, isDatacenter = false, source, device, utm = {} }) => {
+const saveAccess = async (
+  link,
+  { userAgent, ip, country, isVpn, isBot, isDatacenter = false, source, device, utm = {} },
+  counters
+) => {
   const counterField = source === "qr" ? "scanCount" : "accessCount";
+  const data = {
+    linkId: link.id,
+    userAgent: toStorableText(userAgent || "Unknown", MAX_STORED_USER_AGENT),
+    ip,
+    country,
+    isVPN: isVpn,
+    isBot,
+    isDatacenter,
+    source,
+    ...utm,
+  };
 
-  const updatedLink = await prisma.$transaction(async (tx) => {
-    await tx.access.create({
-      data: {
-        linkId: link.id,
-        userAgent: toStorableText(userAgent || "Unknown", MAX_STORED_USER_AGENT),
-        ip,
-        country,
-        isVPN: isVpn,
-        isBot,
-        isDatacenter,
-        source,
-        ...utm,
-      },
-    });
+  let updatedLink = counters;
+  if (counters) {
+    await prisma.access.create({ data });
+  } else {
+    updatedLink = await prisma.$transaction(async (tx) => {
+      await tx.access.create({ data });
 
-    return tx.link.update({
-      where: { id: link.id },
-      data: { [counterField]: { increment: 1 } },
-      select: { accessCount: true, scanCount: true },
+      return tx.link.update({
+        where: { id: link.id },
+        data: { [counterField]: { increment: 1 } },
+        select: { accessCount: true, scanCount: true },
+      });
     });
-  });
+  }
 
   // First real visit to this link: activation signal (non-blocking)
   if (!isBot && updatedLink.accessCount + updatedLink.scanCount === 1) {
@@ -831,63 +843,84 @@ const redirectLink = async (req, res) => {
       isDatacenter,
       recentHits,
       currentDate: new Date(),
-      accessCount: link.accessCount,
       queryParams,
     };
 
-    // Evaluate link rules with timeout protection
-    let action = null;
-    let notifications = [];
-    let blockLabel = null;
+    const limited = hasVisitLimit(link);
 
-    try {
-      const RULE_EVALUATION_TIMEOUT = 5000; // 5 seconds max
+    const decide = async (seenLink) => {
+      let evaluation;
 
-      const evaluationPromise = evaluateLinkRules(link, context);
-      const timeoutPromise = new Promise((_, reject) =>
-        setTimeout(
-          () => reject(new Error("Rule evaluation timeout")),
-          RULE_EVALUATION_TIMEOUT,
-        ),
-      );
+      // Evaluate link rules with timeout protection
+      try {
+        const RULE_EVALUATION_TIMEOUT = 5000; // 5 seconds max
 
-      const evaluationResult = await Promise.race([
-        evaluationPromise,
-        timeoutPromise,
-      ]);
-      action = evaluationResult.action;
-      notifications = evaluationResult.notifications;
-      blockLabel = evaluationResult.blockLabel;
-    } catch (ruleError) {
-      logger.error("[CRITICAL] Rule evaluation failed", {
-        shortUrl,
-        error: ruleError.message || ruleError,
-      });
-
-      // TODO: Implement email notification to link owner when rule evaluation fails
-      // This will help owners know when their rules are broken and links are falling back to default behavior
-
-      // Fallback to default redirect (fail-open approach)
-      action = {
-        type: "redirect",
-        url: link.longUrl,
-      };
-    }
-
-    // Re-check the destination we're about to send the visitor to: it may
-    // have been flagged after the link was saved, or come from a rule. Cached
-    // per URL, short timeout, fail-open. Applies to bots too, since link
-    // scanners judge our domain by where it leads.
-    if (action.type !== "block" && action.type !== "password_gate") {
-      const target = action.type === "redirect" && action.url ? action.url : link.longUrl;
-      const threats = await findRedirectThreats(link, target);
-      if (threats) {
-        return res.redirect(
-          `${config.frontend.url}/blocked?url=${shortUrl}&reason=${encodeURIComponent(
-            "This link leads to a site flagged as unsafe",
-          )}`,
+        const evaluationPromise = evaluateLinkRules(seenLink, {
+          ...context,
+          accessCount: seenLink.accessCount,
+        });
+        const timeoutPromise = new Promise((_, reject) =>
+          setTimeout(
+            () => reject(new Error("Rule evaluation timeout")),
+            RULE_EVALUATION_TIMEOUT,
+          ),
         );
+
+        evaluation = await Promise.race([evaluationPromise, timeoutPromise]);
+      } catch (ruleError) {
+        logger.error("[CRITICAL] Rule evaluation failed", {
+          shortUrl,
+          error: ruleError.message || ruleError,
+        });
+
+        // Without its rules there is no way to know if the limit allows the visit
+        if (limited) throw ruleError;
+
+        // TODO: Implement email notification to link owner when rule evaluation fails
+        // This will help owners know when their rules are broken and links are falling back to default behavior
+
+        // Fallback to default redirect (fail-open approach)
+        evaluation = {
+          action: { type: "redirect", url: link.longUrl },
+          notifications: [],
+        };
       }
+
+      const { action } = evaluation;
+
+      // Re-check the destination we're about to send the visitor to: it may
+      // have been flagged after the link was saved, or come from a rule. Cached
+      // per URL, short timeout, fail-open. Applies to bots too, since link
+      // scanners judge our domain by where it leads.
+      const reachesDestination = action.type !== "block" && action.type !== "password_gate";
+      const unsafe =
+        reachesDestination &&
+        !!(await findRedirectThreats(
+          link,
+          action.type === "redirect" && action.url ? action.url : link.longUrl,
+        ));
+
+      return {
+        ...evaluation,
+        seenLink,
+        unsafe,
+        // Bots only get a preview page, so they never use up a visit
+        enters: reachesDestination && !unsafe && !isBot,
+      };
+    };
+
+    const { action, notifications, blockLabel, seenLink, unsafe, counters } = await admitVisit(
+      link,
+      source,
+      decide,
+    );
+
+    if (unsafe) {
+      return res.redirect(
+        `${config.frontend.url}/blocked?url=${shortUrl}&reason=${encodeURIComponent(
+          "This link leads to a site flagged as unsafe",
+        )}`,
+      );
     }
 
     // Bots/crawlers never get redirected — they get a metadata preview page
@@ -897,27 +930,27 @@ const redirectLink = async (req, res) => {
     // Access row is written and no notify webhook/email fires for this hit,
     // since crawler preview fetches aren't real visits (see plan doc).
     if (isBot) {
-      return serveBotPreview(res, link, action, { shortUrl, host, customDomainUserId, queryParams });
+      return serveBotPreview(res, link, action, { shortUrl, host, customDomainUserId, queryParams, limited });
     }
 
     // Notifications evaluated before the terminal action always fire, even
     // when that action blocks or gates the visit. A visit that isn't counted
     // (block, password gate) reports the current total instead of +1.
     const countsAsAccess = action.type !== "block" && action.type !== "password_gate";
-    sendNotifications(link, notifications, {
+    sendNotifications(seenLink, notifications, {
       country,
       device,
       ip,
       isBot,
       isVpn,
       queryParams,
-      accessCount: link.accessCount + (countsAsAccess ? 1 : 0),
+      accessCount: seenLink.accessCount + (countsAsAccess ? 1 : 0),
     });
 
     // Apply the terminal action
     switch (action.type) {
       case "redirect":
-        await trackAccess(link, { userAgent, ip, country, isVpn, isBot, isDatacenter, source, device, utm });
+        await trackAccess(link, { userAgent, ip, country, isVpn, isBot, isDatacenter, source, device, utm }, counters);
 
         return res.redirect(302, forwardedUrl(link, action.url, queryParams));
 
@@ -952,7 +985,7 @@ const redirectLink = async (req, res) => {
           shortUrl,
         });
 
-        await trackAccess(link, { userAgent, ip, country, isVpn, isBot, isDatacenter, source, device, utm });
+        await trackAccess(link, { userAgent, ip, country, isVpn, isBot, isDatacenter, source, device, utm }, counters);
 
         return res.redirect(302, forwardedUrl(link, link.longUrl, queryParams));
     }
@@ -988,8 +1021,16 @@ const redirectLink = async (req, res) => {
  * preview, which made it pick up the destination's metadata instead of ours
  * when this used `content="0;..."`. A several-second delay makes it read as
  * a real page rather than a redirect stub, so it stops following it too.
+ *
+ * On links with a visit limit the page doesn't say where the link leads: this
+ * hit isn't counted, and there the destination is only for counted visits.
  */
-const serveBotPreview = (res, link, action, { shortUrl, host, customDomainUserId, queryParams = {} }) => {
+const serveBotPreview = (
+  res,
+  link,
+  action,
+  { shortUrl, host, customDomainUserId, queryParams = {}, limited = false }
+) => {
   const metadata = link.metadata;
   const hasCustomMetadata =
     metadata &&
@@ -1019,7 +1060,7 @@ const serveBotPreview = (res, link, action, { shortUrl, host, customDomainUserId
     case "redirect":
     case "notify":
     default:
-      fallbackUrl = forwardedUrl(link, action.url || link.longUrl, queryParams);
+      fallbackUrl = limited ? null : forwardedUrl(link, action.url || link.longUrl, queryParams);
       break;
   }
 
@@ -1027,9 +1068,14 @@ const serveBotPreview = (res, link, action, { shortUrl, host, customDomainUserId
   const safeDescription = escapeParamForHtml(description);
   const safeImage = escapeParamForHtml(image);
   const safeCanonicalUrl = escapeParamForHtml(canonicalUrl);
-  const safeFallbackUrl = escapeParamForHtml(fallbackUrl);
+  const safeFallbackUrl = fallbackUrl && escapeParamForHtml(fallbackUrl);
   // Prevents a fallbackUrl containing "</script>" from breaking out of the inline script below.
   const jsFallbackUrl = JSON.stringify(fallbackUrl).replace(/</g, "\\u003c");
+  const refresh = fallbackUrl ? `<meta http-equiv="refresh" content="8;url=${safeFallbackUrl}">\n` : "";
+  const body = fallbackUrl
+    ? `<script>window.location.replace(${jsFallbackUrl});</script>
+<p><a href="${safeFallbackUrl}">Continue to ${escapeParamForHtml(shortUrl)}</a></p>`
+    : "<p>Open this link in your web browser to continue.</p>";
   const cardType = image ? "summary_large_image" : "summary";
 
   const html = `<!DOCTYPE html>
@@ -1046,11 +1092,9 @@ ${image ? `<meta property="og:image" content="${safeImage}">\n` : ""}<meta prope
 <meta name="twitter:card" content="${cardType}">
 <meta name="twitter:title" content="${safeTitle}">
 <meta name="twitter:description" content="${safeDescription}">
-${image ? `<meta name="twitter:image" content="${safeImage}">\n` : ""}<meta http-equiv="refresh" content="8;url=${safeFallbackUrl}">
-</head>
+${image ? `<meta name="twitter:image" content="${safeImage}">\n` : ""}${refresh}</head>
 <body>
-<script>window.location.replace(${jsFallbackUrl});</script>
-<p><a href="${safeFallbackUrl}">Continue to ${escapeParamForHtml(shortUrl)}</a></p>
+${body}
 </body>
 </html>`;
 
@@ -1125,7 +1169,6 @@ const verifyPasswordGate = async (req, res) => {
       // Submitting a password isn't a new visit, so it isn't added to the burst window
       recentHits: [],
       currentDate: new Date(),
-      accessCount: link.accessCount,
       queryParams,
     };
 
@@ -1135,7 +1178,11 @@ const verifyPasswordGate = async (req, res) => {
     let alreadyNotifiedRuleIds = [];
 
     try {
-      const { action, notifications } = await evaluateLinkRules(link, context);
+      const seenLink = withTotalVisits(link);
+      const { action, notifications } = await evaluateLinkRules(seenLink, {
+        ...context,
+        accessCount: seenLink.accessCount,
+      });
       alreadyNotifiedRuleIds = notifications.map((n) => n.ruleId);
 
       if (action.type !== "password_gate") {
@@ -1161,70 +1208,68 @@ const verifyPasswordGate = async (req, res) => {
     }
 
     // Password verified - now evaluate remaining rules (skip password_gate)
-    let finalUrl = link.longUrl;
-    let accessAllowed = true;
+    const decide = async (seenLink) => {
+      let evaluation;
+      try {
+        evaluation = await evaluateLinkRules(
+          seenLink,
+          { ...context, accessCount: seenLink.accessCount },
+          { skipActionTypes: ["password_gate"] },
+        );
+      } catch (error) {
+        logger.error(
+          "Error evaluating remaining rules after password verification",
+          {
+            shortUrl,
+            error: error.message,
+          },
+        );
+        // Without its rules there is no way to know if the limit allows the visit
+        if (hasVisitLimit(link)) throw error;
 
-    try {
-      const { allowed, action, notifications, blockLabel } = await evaluateLinkRules(link, context, {
-        skipActionTypes: ["password_gate"],
-      });
-      accessAllowed = allowed;
-
-      // Notify rules ahead of the gate already fired when the gate was served;
-      // only the ones that come after it are new.
-      sendNotifications(
-        link,
-        notifications.filter((n) => !alreadyNotifiedRuleIds.includes(n.ruleId)),
-        {
-          country,
-          device,
-          ip,
-          isBot,
-          isVpn,
-          accessCount: link.accessCount + (allowed ? 1 : 0),
-        }
-      );
-
-      switch (action.type) {
-        case "block":
-          finalUrl = `${config.frontend.url}/blocked?url=${shortUrl}&reason=${encodeURIComponent(action.reason || "")}`;
-          // Detected bots are never saved (redirectLink answers them earlier)
-          if (!isBot) {
-            await trackBlockedAccess(link, { userAgent, ip, country, isVpn, isDatacenter, source, blockLabel });
-          }
-          break;
-
-        case "redirect":
-          finalUrl = action.url || link.longUrl;
-          break;
-
-        default:
-          finalUrl = link.longUrl;
-          break;
+        // Fallback to longUrl on error
+        evaluation = { allowed: true, action: { type: "redirect", url: link.longUrl }, notifications: [] };
       }
-    } catch (error) {
-      logger.error(
-        "Error evaluating remaining rules after password verification",
-        {
-          shortUrl,
-          error: error.message,
-        },
-      );
-      // Fallback to longUrl on error
-    }
 
-    // Same Safe Browsing re-check as the plain redirect
-    if (accessAllowed && (await findRedirectThreats(link, finalUrl))) {
-      accessAllowed = false;
-      finalUrl = `${config.frontend.url}/blocked?url=${shortUrl}&reason=${encodeURIComponent(
-        "This link leads to a site flagged as unsafe",
-      )}`;
-    }
+      const { allowed, action } = evaluation;
+      const url = (action.type === "redirect" && action.url) || link.longUrl;
+      // Same Safe Browsing re-check as the plain redirect
+      const unsafe = allowed && !!(await findRedirectThreats(link, url));
 
-    // Only track access and increment counter if not blocked
-    if (accessAllowed) {
-      finalUrl = forwardedUrl(link, finalUrl, queryParams);
-      await trackAccess(link, { userAgent, ip, country, isVpn, isBot, isDatacenter, source, device, utm });
+      return { ...evaluation, seenLink, url, unsafe, enters: allowed && !unsafe };
+    };
+
+    const { allowed, action, notifications, blockLabel, seenLink, url, unsafe, enters, counters } =
+      await admitVisit(link, source, decide);
+
+    // Notify rules ahead of the gate already fired when the gate was served;
+    // only the ones that come after it are new.
+    sendNotifications(
+      seenLink,
+      notifications.filter((n) => !alreadyNotifiedRuleIds.includes(n.ruleId)),
+      {
+        country,
+        device,
+        ip,
+        isBot,
+        isVpn,
+        accessCount: seenLink.accessCount + (allowed ? 1 : 0),
+      }
+    );
+
+    const visit = { userAgent, ip, country, isVpn, isBot, isDatacenter, source, device, utm };
+    let finalUrl;
+
+    if (enters) {
+      finalUrl = forwardedUrl(link, url, queryParams);
+      await trackAccess(link, visit, counters);
+    } else {
+      const reason = unsafe ? "This link leads to a site flagged as unsafe" : action.reason || "";
+      finalUrl = `${config.frontend.url}/blocked?url=${shortUrl}&reason=${encodeURIComponent(reason)}`;
+      // Detected bots are never saved (redirectLink answers them earlier)
+      if (!unsafe && !isBot) {
+        await trackBlockedAccess(link, { ...visit, blockLabel });
+      }
     }
 
     return successResponse(res, {

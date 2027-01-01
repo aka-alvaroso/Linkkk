@@ -2,7 +2,7 @@ require('./setup');
 const express = require('express');
 const jwt = require('jsonwebtoken');
 const request = require('supertest');
-const { app } = require('./helpers');
+const { app, prisma, createTestUser } = require('./helpers');
 const { listRoutes, exampleUrl } = require('./listRoutes');
 
 // Every address that answers without a session, and why. Anything else must
@@ -39,18 +39,56 @@ const KNOWN_MOUNTS = [
   ...['/auth', '/link', '/user', '/tags', '/groups', '/domain'].map((path) => `${path} csrfProtection`),
 ];
 
-const { routes, mounts } = listRoutes(app);
+// In the order of v2.js. Several have no name of their own.
+const GLOBALS = [
+  'query', 'expressInit', // Express
+  '<anonymous>', '<anonymous>', // Sentry request and tracing
+  'helmetMiddleware',
+  '<anonymous>', // security headers
+  '<anonymous>', // general rate limit
+  'corsMiddleware', 'cookieParser',
+  '<anonymous>', // JSON body
+  'urlencodedParser',
+  '<anonymous>', // content type
+  '<anonymous>', // JSON depth
+  'csrfTokenGenerator',
+  '<anonymous>', // 404
+  '<anonymous>', '<anonymous>', // error handlers
+];
+
+const { routes, mounts, globals } = listRoutes(app);
 const protectedRoutes = routes.filter(({ name }) => !PUBLIC[name]);
 const call = ({ method, path }) => request(app)[method.toLowerCase()](exampleUrl(path));
 
-const forged = (audience) =>
-  jwt.sign({ id: 1, guestSessionId: 1 }, 'not-the-key-of-the-server', {
-    algorithm: 'HS256',
-    issuer: 'linkkk-api',
-    audience,
-  });
+// A user and a guest that do exist: only the signature of their sessions is
+// wrong, so nothing else can be the reason to reject them
+let userId;
+let guestSessionId;
+
+const session = (claims, audience, key) =>
+  jwt.sign(claims, key, { algorithm: 'HS256', issuer: 'linkkk-api', audience });
+const userSession = (key) => session({ id: userId }, 'linkkk-users', key);
+const guestSession = (key) => session({ guestSessionId }, 'linkkk-guests', key);
+const FORGED_KEY = 'not-the-key-of-the-server';
 
 describe('Access to every address of the API', () => {
+  beforeAll(async () => {
+    const name = `test_access_${Date.now()}`;
+    userId = (await createTestUser(name, `${name}@example.com`)).user.id;
+    guestSessionId = (await prisma.guestSession.create({ data: {} })).id;
+  });
+
+  it('would accept those sessions if the server had signed them', async () => {
+    const asUser = await request(app)
+      .get('/link')
+      .set('Cookie', `token=${userSession(process.env.V2_AUTH_SECRET_KEY)}`);
+    expect(asUser.status).toBe(200);
+    const asGuest = await request(app)
+      .get('/link')
+      .set('Cookie', `guestToken=${guestSession(process.env.V2_GUEST_SECRET_KEY)}`);
+    expect(asGuest.status).toBe(200);
+  });
+
   it('finds the addresses of every router', () => {
     const names = routes.map(({ name }) => name);
     expect(names).toEqual(expect.arrayContaining([
@@ -73,6 +111,12 @@ describe('Access to every address of the API', () => {
     expect(mounts.sort()).toEqual([...KNOWN_MOUNTS].sort());
   });
 
+  // A function without a path sees every request and could answer any address,
+  // listed nowhere. Changing this list means having looked at it.
+  it('has no unknown function answering on every path', () => {
+    expect(globals).toEqual(GLOBALS);
+  });
+
   it.each(protectedRoutes.map((route) => [route.name, route]))(
     '%s rejects whoever has not signed in',
     async (_name, route) => {
@@ -80,11 +124,10 @@ describe('Access to every address of the API', () => {
       expect(anonymous.status).toBe(401);
       expect(anonymous.body.code).toBe('UNAUTHORIZED');
 
-      const withForgedSession = await call(route).set('Cookie', [
-        `token=${forged('linkkk-users')}`,
-        `guestToken=${forged('linkkk-guests')}`,
-      ]);
-      expect(withForgedSession.status).toBe(401);
+      for (const cookie of [`token=${userSession(FORGED_KEY)}`, `guestToken=${guestSession(FORGED_KEY)}`]) {
+        const forged = await call(route).set('Cookie', cookie);
+        expect(forged.status).toBe(401);
+      }
     }
   );
 
@@ -114,6 +157,8 @@ describe('listRoutes', () => {
       'ALL /outer/inner/any',
     ]);
     expect(functions).toEqual(['/function answer']);
+    sample.use(function everywhere(req, res, next) { next(); });
+    expect(listRoutes(sample).globals).toEqual(['query', 'expressInit', 'everywhere']);
   });
 
   it('fails instead of skipping a router it cannot read', () => {

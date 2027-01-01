@@ -45,7 +45,9 @@ const freePort = () =>
 /**
  * Start the real server in its own process with NODE_ENV=production from the
  * first line, because the configuration is read only once, when it loads.
- * @returns {Promise<{ url: string, env: object, stop: () => Promise<void> }>}
+ * Its scheduled jobs are not started (see productionPreload.js).
+ * @returns {Promise<{ url: string, env: object, log: string, api: object, stop: () => Promise<void> }>}
+ *   `api` is what listRoutes reads from the application in production
  */
 const startProductionServer = async () => {
   const port = await freePort();
@@ -60,7 +62,9 @@ const startProductionServer = async () => {
   };
 
   // Started from another folder so that it does not read backend/.env
-  const child = spawn(process.execPath, [path.join(BACKEND, 'v2.js')], { cwd: os.tmpdir(), env });
+  const preload = path.join(__dirname, 'productionPreload.js');
+  const args = ['--require', preload, path.join(BACKEND, 'v2.js')];
+  const child = spawn(process.execPath, args, { cwd: os.tmpdir(), env });
   const exited = new Promise((resolve) => child.once('exit', resolve));
   const stop = async () => {
     child.kill('SIGKILL');
@@ -68,6 +72,7 @@ const startProductionServer = async () => {
   };
 
   let output = '';
+  let stdout = '';
   const started = new Promise((resolve, reject) => {
     const fail = (reason) => reject(new Error(`The production server ${reason}:\n${output}`));
     const timer = setTimeout(() => fail('did not start in time'), START_TIMEOUT_MS);
@@ -78,7 +83,10 @@ const startProductionServer = async () => {
         resolve();
       }
     };
-    child.stdout.on('data', read);
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk;
+      read(chunk);
+    });
     child.stderr.on('data', read);
     child.once('error', reject);
     child.once('exit', () => {
@@ -94,7 +102,8 @@ const startProductionServer = async () => {
     throw error;
   }
 
-  return { url: `http://127.0.0.1:${port}`, env, stop };
+  const api = JSON.parse(/^API map: (.*)$/m.exec(stdout)[1]);
+  return { url: `http://127.0.0.1:${port}`, env, log: output, api, stop };
 };
 
 module.exports = { startProductionServer };
