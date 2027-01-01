@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Prueba cambios-delicados.sh en un repositorio temporal
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(mktemp -d); trap 'rm -rf "$repo"' EXIT
+cd "$repo"
+git init -q; git config user.name prueba; git config user.email prueba@example.com; git config core.autocrlf false; git config core.symlinks false
+M=backend/v2/prisma/migrations
+mkdir -p $M/1_vieja backend/v2/jobs src
+echo 'SELECT 1;' > $M/1_vieja/migration.sql; echo a > src/a.js; echo a > backend/v2/jobs/a.js
+git add .; git commit -qm base; base=$(git rev-parse HEAD)
+failed=0
+
+# caso <nombre> <ok|label|never> ; el cambio llega por stdin
+caso() {
+  git checkout -q --force "$base"; git clean -qfd
+  bash -eu; git add -A; git commit -qm cambio --allow-empty
+  local sin=0 con=0 want
+  ACTION=synchronize LABEL='' bash "$here/cambios-delicados.sh" "$base" HEAD >/dev/null || sin=1
+  ACTION=labeled LABEL=delicado-revisado bash "$here/cambios-delicados.sh" "$base" HEAD >/dev/null || con=1
+  case $2 in ok) want=00 ;; label) want=10 ;; never) want=11 ;; esac
+  if [[ $sin$con == "$want" ]]; then echo "bien  $1"; else echo "MAL   $1 ($sin$con)"; failed=1; fi
+}
+migracion() { caso "$1" label <<<"mkdir -p '$M/$2'; cat > '$M/$2/migration.sql' <<'SQL'
+$3
+SQL"; }
+
+caso 'cambio normal' ok <<<'echo b > src/a.js'
+migracion 'migración que parece inofensiva' 2_a 'CREATE TABLE x (id int);'
+migracion 'ALTER sin COLUMN' 2_b 'ALTER TABLE x ALTER y TYPE int;'
+migracion 'orden partida en líneas' 2_c $'DROP\nTABLE x;'
+migracion 'UPDATE con alias' 2_d 'UPDATE x AS z SET y = 1;'
+migracion 'MERGE' 2_e 'MERGE INTO x USING y ON true WHEN MATCHED THEN DELETE;'
+migracion 'carpeta con ñ' 2_añadir 'DROP TABLE x;'
+migracion 'carpeta con espacios y comillas' '2 "x" y' 'DROP TABLE x;'
+caso 'migración que es un enlace' label <<<"mkdir $M/2_f; h=\$(printf ../../x | git hash-object -w --stdin); git update-index --add --cacheinfo 120000,\$h,$M/2_f/migration.sql; git checkout -q -- $M/2_f"
+caso 'migración existente cambiada' never <<<"echo x >> $M/1_vieja/migration.sql"
+caso 'migración existente borrada' never <<<"rm -r $M/1_vieja"
+caso 'migración existente movida' never <<<"git mv $M/1_vieja $M/0_vieja"
+caso 'tarea programada' label <<<'echo b > backend/v2/jobs/a.js'
+caso 'flujo nuevo' label <<<'mkdir -p .github/workflows; echo a > .github/workflows/x.yml'
+caso 'pull_request_target' never <<<'mkdir -p .github/workflows; echo "on: pull_request_target" > .github/workflows/x.yml'
+for f in .gitleaks.toml .gitleaksignore .gitattributes src/.gitattributes; do caso "$f" label <<<"echo a > $f"; done
+
+# Cambiar un archivo existente por un enlace es el estado T
+git checkout -q --force "$base"; git clean -qfd
+hash=$(printf ../../x | git hash-object -w --stdin)
+git update-index --cacheinfo "120000,$hash,$M/1_vieja/migration.sql"; git update-index --cacheinfo "120000,$hash,backend/v2/jobs/a.js"
+git commit -qm enlace
+if ACTION=labeled LABEL=delicado-revisado bash "$here/cambios-delicados.sh" "$base" HEAD >/dev/null; then echo 'MAL   migración existente cambiada por un enlace'; failed=1; else echo 'bien  migración existente cambiada por un enlace'; fi
+
+# La etiqueta solo vale en el momento de ponerla
+git checkout -q --force "$base"; echo b > backend/v2/jobs/a.js; git commit -qam tarea
+evento() {
+  local got=pasa
+  ACTION=$1 LABEL=$2 bash "$here/cambios-delicados.sh" "$base" HEAD >/dev/null || got=para
+  if [[ $got == "$3" ]]; then echo "bien  $1 '$2': $3"; else echo "MAL   $1 '$2': $got"; failed=1; fi
+}
+evento labeled delicado-revisado pasa
+evento labeled documentation para
+evento unlabeled delicado-revisado para
+evento unlabeled documentation para
+evento synchronize '' para
+evento edited '' para
+
+# Cambiar la rama de destino es "edited": los dos flujos tienen que repetirse
+for flujo in cambios-delicados pruebas; do
+  if grep -qE '^    types: \[.*\bedited\b.*\]' "$here/../workflows/$flujo.yml"; then echo "bien  $flujo.yml se repite con edited"
+  else echo "MAL   $flujo.yml no se repite con edited"; failed=1; fi
+done
+exit "$failed"

@@ -4,6 +4,7 @@ name: Pruebas
 
 on:
   pull_request:
+    types: [opened, reopened, synchronize, edited]
   push:
     branches: [main, pre-release]
 
@@ -137,6 +138,7 @@ jobs:
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: high
+          fail-on-scopes: runtime, development
 
   claves:
     name: Claves
@@ -160,13 +162,24 @@ jobs:
           tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
       - name: Buscar claves en los commits del cambio, sin mostrarlas
         run: |
-          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --log-opts="$BASE..$HEAD" .
+          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --ignore-gitleaks-allow --log-opts="$BASE..$HEAD" .
 
-  # La única que se exige en GitHub: así se pueden añadir pruebas sin tocar los ajustes
+  guiones:
+    name: Guiones
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash .github/scripts/cambios-delicados.test.sh
+
+  # Resume todo lo de arriba. GitHub exige dos comprobaciones: esta y "Cambios
+  # delicados". Fuera de los PR se llama de otra forma para que no cuente como esta.
   puerta:
-    name: Pruebas en verde
+    name: ${{ github.event_name == 'pull_request' && 'Pruebas en verde' || 'Pruebas de la rama' }}
     if: always()
-    needs: [servidor, web, vuelta-atras, dependencias, claves]
+    needs: [servidor, web, vuelta-atras, dependencias, claves, guiones]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
