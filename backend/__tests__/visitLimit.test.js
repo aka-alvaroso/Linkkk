@@ -73,9 +73,10 @@ describe('Visit limit', () => {
       .set('User-Agent', userAgent)
       .set('CF-Connecting-IP', `203.0.113.${visitor++ % 250}`);
 
-  const unlock = (link, { body = {}, userAgent = BROWSER_UA } = {}) =>
+  const unlock = (link, { body = {}, userAgent = BROWSER_UA, ip = '203.0.113.1' } = {}) =>
     request(app)
       .post(`/link/${link.shortUrl}/verify-password`)
+      .set('X-Forwarded-For', ip)
       .set('User-Agent', userAgent)
       .set('CF-Connecting-IP', `203.0.113.${visitor++ % 250}`)
       .send({ password: PASSWORD, ...body });
@@ -243,7 +244,7 @@ describe('Visit limit', () => {
     it('lets in exactly two out of fifty with the right password', async () => {
       const link = await createLink([gateRule(), limitRule(2)]);
 
-      const responses = await Promise.all(Array.from({ length: 50 }, () => unlock(link)));
+      const responses = await Promise.all(Array.from({ length: 50 }, (_, i) => unlock(link, { ip: `203.0.113.${i % 2}` })));
       const urls = responses.map((r) => r.body.data.url);
 
       expect(urls.filter(gotIn)).toHaveLength(2);

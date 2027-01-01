@@ -289,6 +289,7 @@
       "errorInvalidLink": "Enlace inválido",
       "errorUnableToAccess": "No se puede acceder al enlace",
       "errorIncorrectPassword": "Contraseña incorrecta",
+      "errorTryAgainSoon": "Hay muchas personas entrando a la vez. Prueba otra vez en un momento.",
       "errorTooManyAttempts": "Demasiados intentos desde esta conexión o con este enlace. No quiere decir que la contraseña esté mal: espera un rato y vuelve a probar.",
       "errorGeneric": "Ocurrió un error. Por favor inténtalo de nuevo.",
       "poweredBy": "Desarrollado por"
@@ -563,6 +564,8 @@
     "conditions": "condiciones",
     "errorRedirectRequired": "La URL de redirección es requerida",
     "errorRedirectInvalid": "La URL de redirección debe comenzar con http:// o https://",
+    "errorAddressTooLong": "La dirección es demasiado larga: 2048 caracteres como mucho",
+    "errorRulesTooLarge": "Las reglas de este enlace ocupan demasiado. Acorta o borra alguna",
     "errorRedirectVariables": "En la dirección solo se pueden usar '{{longUrl}}' y '{{shortUrl}}'",
     "errorWebhookInvalid": "La dirección del webhook debe empezar por https:// y ser pública",
     "errorRuleData": "Hay algún dato que no es válido",

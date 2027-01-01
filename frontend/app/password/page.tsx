@@ -60,7 +60,9 @@ export default function PasswordPage() {
     } catch (err) {
       console.error('Password verification error:', err);
 
-      if (isTooManyAttempts(err)) {
+      if (err instanceof HttpError && err.code === 'TRY_AGAIN_SOON') {
+        setError(t('errorTryAgainSoon'));
+      } else if (isTooManyAttempts(err)) {
         setError(t('errorTooManyAttempts'));
       } else if (err instanceof HttpError) {
         setError(err.message || t('errorIncorrectPassword'));

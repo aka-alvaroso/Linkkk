@@ -24,7 +24,7 @@ const telegramService = require("../services/telegramService");
 const safeBrowsing = require("../services/safeBrowsing");
 const { freeHostWarning, accountAgeDays } = require("../utils/linkAbuse");
 const { recordLinkHit } = require("../utils/linkBurstAlert");
-const { trackBlockedAccess } = require("../utils/blockedAccess");
+const { trackBlockedAccess, truncateIp } = require("../utils/blockedAccess");
 const { hasVisitLimit, withTotalVisits, admitVisit } = require("../utils/visitLimit");
 const {
   DEFAULT_OG_TITLE,
@@ -163,7 +163,7 @@ const canSendWebhook = (link) => {
 const sendNotifications = (
   link,
   notifications,
-  { country, device, ip, isBot, isVpn, queryParams = {}, accessCount }
+  { country, device, ip, isBot, isVpn, queryParams = {}, accessCount, blocked = false }
 ) => {
   for (const notification of notifications) {
     if (notification.webhookUrl) {
@@ -172,7 +172,7 @@ const sendNotifications = (
       // SECURITY: Validate webhook URL to prevent SSRF attacks
       if (!isValidWebhookUrl(notification.webhookUrl)) {
         logger.security("[SECURITY] Blocked SSRF attempt on webhook", {
-          webhookUrl: notification.webhookUrl,
+          webhookUrl: String(notification.webhookUrl).slice(0, 200),
           shortUrl: link.shortUrl,
         });
       } else if (canSendWebhook(link)) {
@@ -186,7 +186,8 @@ const sendNotifications = (
           context: {
             country,
             device,
-            ip,
+            // Of a stopped visit we don't keep the whole address, so it isn't sent either
+            ip: blocked ? truncateIp(ip) : ip,
             isBot,
             isVPN: isVpn,
             accessCount: link.accessCount,
@@ -997,6 +998,7 @@ const redirectLink = async (req, res) => {
       isVpn,
       queryParams,
       accessCount: seenLink.accessCount + (countsAsAccess ? 1 : 0),
+      blocked: action.type === "block",
     });
 
     // Apply the terminal action
@@ -1259,6 +1261,7 @@ const verifyPasswordGate = async (req, res) => {
       compare: () => comparePassword(password, passwordHash),
     });
 
+    if (attempt === "busy") return errorResponse(res, ERRORS.TRY_AGAIN_SOON);
     if (attempt === "address_limit") return errorResponse(res, ERRORS.RATE_LIMIT_EXCEEDED);
     if (attempt === "link_limit") return errorResponse(res, ERRORS.PASSWORD_VERIFY_LIMIT_EXCEEDED);
     if (attempt === "wrong") {
@@ -1312,6 +1315,7 @@ const verifyPasswordGate = async (req, res) => {
         isBot,
         isVpn,
         accessCount: seenLink.accessCount + (allowed ? 1 : 0),
+        blocked: !enters,
       }
     );
 

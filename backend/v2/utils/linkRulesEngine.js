@@ -513,6 +513,9 @@ const isWebUrl = (url) => {
   }
 };
 
+// Of the address, with its variables filled in
+const MAX_RESULT_LENGTH = 32 * 1024;
+
 /**
  * The address a redirect rule leads to, with {{longUrl}} and {{shortUrl}}
  * filled in. Throws when the result isn't an address a visitor can be sent to.
@@ -526,10 +529,15 @@ const replaceVariables = (url, link) => {
 
   // At the start, {{longUrl}} is the address itself; elsewhere, a value inside another
   const startsAtMain = url.startsWith("{{longUrl}}");
-  const replaced = url.replace(/\{\{(.*?)\}\}/g, (variable, name, position) => {
-    if (name === "longUrl") return position === 0 ? link.longUrl : encodeURIComponent(link.longUrl);
-    if (name === "shortUrl") return encodeURIComponent(link.shortUrl);
-    throw new Error(`Unknown variable in redirect rule: ${variable}`);
+  let length = url.length;
+  const replaced = length > MAX_RESULT_LENGTH ? "" : url.replace(/\{\{(.*?)\}\}/g, (variable, name, position) => {
+    if (name !== "longUrl" && name !== "shortUrl") {
+      throw new Error(`Unknown variable in redirect rule: ${variable}`);
+    }
+    const value = name === "longUrl" && position === 0 ? link.longUrl : encodeURIComponent(link[name]);
+    length += value.length;
+    if (length > MAX_RESULT_LENGTH) throw new Error("Redirect rule leads to an address that is too long");
+    return value;
   });
 
   // The owner already chose the main address; a rule can't lead to a private one

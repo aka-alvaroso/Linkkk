@@ -44,7 +44,11 @@ const ActionTypeEnum = z.enum([
 // VALUE SCHEMAS (based on field type)
 // ============================================
 
-const countryValueSchema = z.array(z.string().length(2).toUpperCase());
+// The same as the address of a link
+const MAX_ADDRESS_LENGTH = 2048;
+const TOO_LONG = { message: `The address is too long (${MAX_ADDRESS_LENGTH} characters at most)` };
+
+const countryValueSchema = z.array(z.string().length(2).toUpperCase()).max(250);
 const deviceValueSchema = z.enum(["mobile", "tablet", "desktop"]);
 // Matches the patterns the rules engine understands: an exact IP (v4/v6),
 // an IPv4 CIDR range (45.138.12.0/24) or an IPv4 wildcard (45.138.*.*)
@@ -89,7 +93,7 @@ const queryParamValueSchema = z.object({
   value: z.union([queryParamTextSchema, z.array(queryParamTextSchema).min(1).max(50)]),
 });
 const booleanValueSchema = z.boolean();
-const dateValueSchema = z.string().refine(
+const dateValueSchema = z.string().max(64).refine(
   (val) => !isNaN(new Date(val).getTime()),
   { message: "Invalid date format" }
 );
@@ -234,6 +238,7 @@ const withSampleValues = (url) =>
 const redirectSettingsSchema = z.object({
   url: z
     .string()
+    .max(MAX_ADDRESS_LENGTH, TOO_LONG)
     .refine((url) => [...url.matchAll(VARIABLE)].every(([, name]) => SAMPLES.has(name)), {
       message: "Only {{longUrl}} and {{shortUrl}} can be used as variables",
     })
@@ -264,6 +269,7 @@ const blockAccessSettingsSchema = z.object({
 const notifySettingsSchema = z.object({
   webhookUrl: z
     .string()
+    .max(MAX_ADDRESS_LENGTH, TOO_LONG)
     .url()
     .refine((url) => {
       // Only allow HTTPS for webhook URLs (security)

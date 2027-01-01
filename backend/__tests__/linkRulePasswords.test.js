@@ -163,6 +163,7 @@ describe('opening a link with a password', () => {
 
   it('refuses a huge password without failing', async () => {
     await insert({ actionSettings: { passwordHash: await bcryptjs.hash('secret', 10) } });
-    expect((await open('a'.repeat(500000))).status).toBe(403);
+    expect((await open('a'.repeat(250000))).status).toBe(403);
+    expect((await open('a'.repeat(500000))).status).toBe(413);
   });
 });

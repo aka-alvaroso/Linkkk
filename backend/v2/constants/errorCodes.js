@@ -194,6 +194,13 @@ const ERRORS = {
     statusCode: 403,
     retryable: false,
   },
+  RULES_TOO_LARGE: {
+    code: "RULES_TOO_LARGE",
+    message: "The rules of this link take up too much. Shorten or delete some",
+    userMessage: "The rules of this link take up too much. Shorten or delete some",
+    statusCode: 400,
+    retryable: false,
+  },
   CONDITION_LIMIT_EXCEEDED: {
     code: "CONDITION_LIMIT_EXCEEDED",
     message: "Condition limit exceeded",
@@ -303,6 +310,13 @@ const ERRORS = {
     message: "Too many failed sign-ins from this connection. Try again in 15 minutes",
     userMessage:
       "Too many failed sign-ins from this connection, maybe by someone else who shares it. Try again in 15 minutes",
+    statusCode: 429,
+    retryable: true,
+  },
+  TRY_AGAIN_SOON: {
+    code: "TRY_AGAIN_SOON",
+    message: "Many people are entering at once. Try again in a moment",
+    userMessage: "Many people are entering at once. Try again in a moment",
     statusCode: 429,
     retryable: true,
   },
@@ -488,7 +502,7 @@ ERRORS.categories = {
     "TAGS_PER_LINK_EXCEEDED",
     "TAGS_NOT_AVAILABLE",
   ],
-  RATE_LIMIT: ["RATE_LIMIT_EXCEEDED", "LOGIN_LIMIT_EXCEEDED", "PASSWORD_VERIFY_LIMIT_EXCEEDED"],
+  RATE_LIMIT: ["RATE_LIMIT_EXCEEDED", "LOGIN_LIMIT_EXCEEDED", "PASSWORD_VERIFY_LIMIT_EXCEEDED", "TRY_AGAIN_SOON"],
   SYSTEM: ["INTERNAL_ERROR", "DATABASE_ERROR"],
 };
 

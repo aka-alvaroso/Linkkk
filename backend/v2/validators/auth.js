@@ -6,7 +6,7 @@ const registerSchema = z.object({
     .string()
     .min(3, "Username must be at least 3 characters long")
     .max(25, "Username must be at most 25 characters long"),
-  email: z.string().email("Invalid email"),
+  email: z.string().email("Invalid email").max(254),
   password: z
     .string()
     .min(8, "Password must be at least 8 characters long")

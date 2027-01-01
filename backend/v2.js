@@ -177,15 +177,18 @@ app.use(
   express.raw({ type: "application/json" })
 );
 
+// The biggest thing the site sends is a rule with all its conditions full
+const MAX_BODY = "256kb";
+
 // Apply JSON parser for all OTHER routes (skip webhook)
 app.use((req, res, next) => {
   if (req.path === "/subscription/webhook") {
     return next();
   }
-  return express.json({ limit: "1mb" })(req, res, next);
+  return express.json({ limit: MAX_BODY })(req, res, next);
 });
 
-app.use(express.urlencoded({ extended: true, limit: "1mb" }));
+app.use(express.urlencoded({ extended: true, limit: MAX_BODY }));
 
 // SECURITY: Content-Type validation (VUL-009 fix)
 const { validateContentType } = require("./v2/middlewares/contentType");
@@ -331,6 +334,14 @@ app.use((err, req, res, next) => {
       message: issue.message,
     }));
     return errorResponse(res, ERRORS.INVALID_DATA, issues);
+  }
+
+  if (err.type === "entity.too.large") {
+    return errorResponse(res, {
+      code: "REQUEST_TOO_LARGE",
+      message: "The request is too large",
+      statusCode: 413,
+    });
   }
 
   // Handle JSON parsing errors

@@ -9,6 +9,9 @@
  * @returns {boolean} - True if URL is safe, false otherwise
  */
 const isValidWebhookUrl = (url) => {
+  // Rules saved before there was a maximum (validators/linkRules.js)
+  if (String(url).length > 2048) return false;
+
   try {
     const parsed = new URL(url);
     const protocol = parsed.protocol.toLowerCase();

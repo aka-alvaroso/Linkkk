@@ -113,7 +113,7 @@ describe('Visits to links', () => {
       const link = await protectedLink();
       const ip = newIp();
       const together = await Promise.all(Array.from({ length: 30 }, () => attempt(link, ip, 'wrong')));
-      expect(tally(together)).toEqual({ 403: 5, 429: 25 });
+      expect(tally(together)).toEqual({ 403: 10, 429: 20 });
       expect(await attempt(link, ip)).toBe(429);
       expect(await attempt(link, newIp())).toBe(200);
     });

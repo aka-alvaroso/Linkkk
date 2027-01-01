@@ -289,6 +289,7 @@
       "errorInvalidLink": "Invalid link",
       "errorUnableToAccess": "Unable to access the link",
       "errorIncorrectPassword": "Incorrect password",
+      "errorTryAgainSoon": "Many people are entering at once. Try again in a moment.",
       "errorTooManyAttempts": "Too many attempts from this connection or with this link. It does not mean that the password is wrong: wait a while and try again.",
       "errorGeneric": "An error occurred. Please try again.",
       "poweredBy": "Powered by"
@@ -562,6 +563,8 @@
     "conditions": "conditions",
     "errorRedirectRequired": "Redirect URL is required",
     "errorRedirectInvalid": "Redirect URL must start with http:// or https://",
+    "errorAddressTooLong": "The address is too long: 2048 characters at most",
+    "errorRulesTooLarge": "The rules of this link take up too much. Shorten or delete some",
     "errorRedirectVariables": "Only '{{longUrl}}' and '{{shortUrl}}' can be used in the address",
     "errorWebhookInvalid": "The webhook address must start with https:// and be public",
     "errorRuleData": "Some of the data is not valid",
