@@ -17,20 +17,23 @@ jest.mock('../v2/utils/access', () => ({
 const request = require('supertest');
 const { app, createTestUser, createTestLink, prisma } = require('./helpers');
 const { throughCloudflare } = require('./throughCloudflare');
+const dns = require('dns').promises;
+const logger = require('../v2/utils/logger');
 const { _reset } = require('../v2/utils/blockedAccessQuota');
+const { forgetActiveDomains } = require('../v2/utils/customDomains');
 
 const VISITOR = '203.0.113.7';
-const EDGE = '172.70.1.1';
 const CUSTOM_HOST = 'go.visitor-ip-test.com';
 const DESTINATION = 'https://example.com/destination';
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120 Safari/537.36';
 
 describe('Visitor address', () => {
   let owner;
+  let token;
   let domain;
 
   beforeAll(async () => {
-    ({ user: owner } = await createTestUser('test_visitor_ip', 'visitor_ip@test.com'));
+    ({ user: owner, token } = await createTestUser('test_visitor_ip', 'visitor_ip@test.com'));
     domain = await prisma.customDomain.create({
       data: { userId: owner.id, domain: CUSTOM_HOST, status: 'ACTIVE' },
     });
@@ -78,19 +81,99 @@ describe('Visitor address', () => {
     expect(new Set(mockLookedUp)).toEqual(new Set([VISITOR, '198.51.100.9']));
   });
 
-  it.each([
-    ['directly', VISITOR],
-    ['from a Cloudflare address', EDGE],
-  ])('cannot be made up on a custom domain reached %s', async (_, peer) => {
-    const link = await createLink(undefined, { customDomainId: domain.id });
+  describe('on a custom domain', () => {
+    const through = (ip, options) => throughCloudflare(ip, { host: CUSTOM_HOST, ...options });
+    // Caddy sends the visits of a custom domain to /r/:shortUrl; straight to the backend they are /:shortUrl
+    const PATHS = [['/r/'], ['/']];
+    const open = (prefix, link, headers) =>
+      request(app).get(`${prefix}${link.shortUrl}`).set({ 'User-Agent': BROWSER_UA, ...headers });
+    const left = async (headers, prefix = '/r/') =>
+      Number((await open(prefix, { shortUrl: 'nothing' }, headers)).headers['ratelimit-remaining']);
 
-    for (const fake of ['1.1.1.1', '2.2.2.2']) {
-      const headers = throughCloudflare(fake, { edge: peer, host: CUSTOM_HOST });
-      expect((await visit(link, headers)).headers.location).toBe(DESTINATION);
-    }
+    beforeEach(() => forgetActiveDomains());
 
-    const ips = (await prisma.access.findMany({ where: { linkId: link.id } })).map((row) => row.ip);
-    expect(ips).toEqual([peer, peer]);
+    it.each(PATHS)('behind Cloudflare keeps the address, the country and the rules of the visitor: %s', async (prefix) => {
+      const data = { customDomainId: domain.id };
+      const plain = await createLink(undefined, data);
+      const byIp = await createLink({ field: 'ip', operator: 'in', value: ['203.0.113.0/24'] }, data);
+      const byCountry = await createLink({ field: 'country', operator: 'in', value: ['ES'] }, data);
+
+      expect((await open(prefix, plain, through(VISITOR))).headers.location).toBe(DESTINATION);
+      for (const link of [byIp, byCountry]) {
+        expect((await open(prefix, link, through(VISITOR))).headers.location).toContain('/blocked?');
+        expect((await open(prefix, link, through('198.51.100.9'))).headers.location).toBe(DESTINATION);
+      }
+      const saved = await prisma.access.findFirst({ where: { linkId: plain.id } });
+      expect(saved).toMatchObject({ ip: VISITOR, country: 'ES' });
+    });
+
+    it.each(PATHS)('behind Cloudflare has its limits by visitor, not by Cloudflare server: %s', async (prefix) => {
+      const [one, another] = prefix === '/' ? ['198.51.100.30', '198.51.100.31'] : ['198.51.100.32', '198.51.100.33'];
+      const first = await left(through(one, { edge: '172.70.1.1' }), prefix);
+      expect(await left(through(one, { edge: '162.158.9.9' }), prefix)).toBe(first - 1);
+      expect(await left(through(another, { edge: '172.70.1.1' }), prefix)).toBe(first);
+    });
+
+    it.each(PATHS)('reached directly cannot make the address up: %s', async (prefix) => {
+      const link = await createLink(undefined, { customDomainId: domain.id });
+      const direct = '203.0.113.99';
+      const before = await left(through('1.1.1.1', { edge: direct }), prefix);
+      for (const fake of ['2.2.2.2', '3.3.3.3']) {
+        expect((await open(prefix, link, through(fake, { edge: direct }))).headers.location).toBe(DESTINATION);
+      }
+      const ips = (await prisma.access.findMany({ where: { linkId: link.id } })).map((row) => row.ip);
+      expect(ips).toEqual([direct, direct]);
+      expect(await left(through('4.4.4.4', { edge: direct }), prefix)).toBe(before - 3);
+    });
+
+    it.each(['PENDING', 'VERIFYING', 'ERROR', null])('is not believed if it is not verified: %s', async (status) => {
+      const host = `go.not-active-${String(status).toLowerCase()}.com`;
+      const row = status && (await prisma.customDomain.create({ data: { userId: owner.id, domain: host, status } }));
+      const first = await left(through('198.51.100.40', { host, edge: '172.70.5.5' }));
+      expect(await left(through('198.51.100.41', { host, edge: '172.70.5.5' }))).toBe(first - 1);
+      if (row) await prisma.customDomain.delete({ where: { id: row.id } });
+    });
+
+    it('is only believed for visits, not for the API', async () => {
+      const api = async (ip) =>
+        Number((await request(app).get('/none/none').set(through(ip, { edge: '172.70.6.6' }))).headers['ratelimit-remaining']);
+      await left(through('198.51.100.50'));
+      const first = await api('198.51.100.51');
+      expect(await api('198.51.100.52')).toBe(first - 1);
+    });
+
+    it('asks the database once for everyone, and goes on with what it knew if it fails', async () => {
+      jest.spyOn(logger, 'warn').mockImplementation(() => {});
+      const asked = jest.spyOn(prisma.customDomain, 'findMany');
+      await Promise.all(Array.from({ length: 20 }, (_, i) => left(through(`198.51.100.${100 + i}`))));
+      await Promise.all(Array.from({ length: 20 }, (_, i) => left(through('198.51.100.60', { host: `made-up-${i}.com` }))));
+      expect(asked).toHaveBeenCalledTimes(1);
+
+      const now = Date.now();
+      jest.spyOn(Date, 'now').mockImplementation(() => now + 61 * 1000);
+      asked.mockRejectedValueOnce(new Error('down'));
+      const first = await left(through('198.51.100.70', { edge: '172.70.7.7' }));
+      expect(asked).toHaveBeenCalledTimes(2);
+      expect(await left(through('198.51.100.71', { edge: '172.70.7.7' }))).toBe(first);
+      expect(asked).toHaveBeenCalledTimes(2);
+    });
+
+    it('is believed as soon as it is verified, and not once it is deleted', async () => {
+      const host = 'go.just-verified.com';
+      await prisma.user.update({ where: { id: owner.id }, data: { role: 'PRO' } });
+      const mine = (method, path) => request(app)[method](path).set('Cookie', `token=${token}`);
+      const row = await prisma.customDomain.create({ data: { userId: owner.id, domain: host, status: 'PENDING' } });
+      const shared = async (edge) => {
+        const first = await left(through('198.51.100.80', { host, edge }));
+        return (await left(through('198.51.100.81', { host, edge }))) !== first;
+      };
+      expect(await shared('172.70.8.1')).toBe(true);
+      jest.spyOn(dns, 'resolveCname').mockResolvedValue(['linkkk.dev']);
+      expect((await mine('post', `/domain/${row.id}/verify`)).status).toBe(200);
+      expect(await shared('172.70.8.2')).toBe(false);
+      expect((await mine('delete', `/domain/${row.id}`)).status).toBe(200);
+      expect(await shared('172.70.8.3')).toBe(true);
+    });
   });
 
   it.each(['linkkk.dev.', 'Linkkk.dev:443', 'LINKKK.DEV.:443'])('is the same when our name is written %s', async (host) => {
