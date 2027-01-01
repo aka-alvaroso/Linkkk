@@ -505,82 +505,38 @@ const isValidRedirectUrl = (url) => {
   }
 };
 
-const replaceVariables = (url, link) => {
-  // SECURITY: Validate source values before replacement (prevents template injection)
-  if (!isValidRedirectUrl(link.longUrl)) {
-    throw new Error("Invalid longUrl for template replacement");
-  }
-
-  // SECURITY: Prevent nested template injection - check for template syntax in values
-  const templatePattern = /\{\{.*?\}\}/;
-  if (templatePattern.test(link.longUrl) || templatePattern.test(link.shortUrl)) {
-    throw new Error("Template syntax not allowed in link values (nested template injection attempt)");
-  }
-
-  // SECURITY: Prevent other injection patterns
-  const dangerousPatterns = [
-    /javascript:/i,
-    /data:/i,
-    /vbscript:/i,
-    /file:/i,
-    /<script/i,
-    /on\w+\s*=/i, // Event handlers like onclick=
-  ];
-
-  for (const pattern of dangerousPatterns) {
-    if (pattern.test(link.longUrl) || pattern.test(link.shortUrl)) {
-      throw new Error("Dangerous pattern detected in link values (injection attempt)");
-    }
-  }
-
-  // SECURITY: Check for excessive length to prevent DoS
-  if (link.longUrl.length > 2048 || link.shortUrl.length > 100) {
-    throw new Error("Link values exceed maximum allowed length");
-  }
-
-  // SECURITY: URL-encode template values to prevent injection
-  // Check if we're replacing in query params or path
-  const encodedLongUrl = encodeURIComponent(link.longUrl);
-  const encodedShortUrl = encodeURIComponent(link.shortUrl);
-
-  // Perform replacement with encoded values
-  let replaced = url
-    .replace(/\{\{longUrl\}\}/g, encodedLongUrl)
-    .replace(/\{\{shortUrl\}\}/g, encodedShortUrl);
-
-  // SECURITY: After replacement, check for remaining template syntax (indicates nested templates)
-  if (templatePattern.test(replaced)) {
-    throw new Error("Template syntax detected after replacement (nested template injection attempt)");
-  }
-
-  // Try to decode and validate if it's a complete URL
+const isWebUrl = (url) => {
   try {
-    // If the replaced URL is valid, use it as-is
-    const testUrl = new URL(replaced);
-    // Valid URL, but let's still validate for security
-    if (!isValidRedirectUrl(replaced)) {
-      throw new Error("Invalid redirect URL after variable replacement");
-    }
-    return replaced;
+    return ["http:", "https:"].includes(new URL(url).protocol);
   } catch {
-    // If not a valid complete URL, it might be a relative path or needs decoding
-    // In this case, try with un-encoded values (backward compatibility)
-    replaced = url
-      .replace(/\{\{longUrl\}\}/g, link.longUrl)
-      .replace(/\{\{shortUrl\}\}/g, link.shortUrl);
-
-    // SECURITY: Check again for template syntax after unencoded replacement
-    if (templatePattern.test(replaced)) {
-      throw new Error("Template syntax detected after replacement (nested template injection attempt)");
-    }
-
-    // Validate the final URL after replacement (prevents open redirect)
-    if (!isValidRedirectUrl(replaced)) {
-      throw new Error("Invalid redirect URL after variable replacement");
-    }
-
-    return replaced;
+    return false;
   }
+};
+
+/**
+ * The address a redirect rule leads to, with {{longUrl}} and {{shortUrl}}
+ * filled in. Throws when the result isn't an address a visitor can be sent to.
+ *
+ * Only the rule can hold variables, and the protocol of the result is what
+ * makes it safe: words like "data:" or "content=" inside an http(s) address
+ * are harmless, and so are the braces the main address may have.
+ */
+const replaceVariables = (url, link) => {
+  if (typeof url !== "string") throw new Error("Redirect rule without an address");
+
+  // At the start, {{longUrl}} is the address itself; elsewhere, a value inside another
+  const startsAtMain = url.startsWith("{{longUrl}}");
+  const replaced = url.replace(/\{\{(.*?)\}\}/g, (variable, name, position) => {
+    if (name === "longUrl") return position === 0 ? link.longUrl : encodeURIComponent(link.longUrl);
+    if (name === "shortUrl") return encodeURIComponent(link.shortUrl);
+    throw new Error(`Unknown variable in redirect rule: ${variable}`);
+  });
+
+  // The owner already chose the main address; a rule can't lead to a private one
+  if (!(startsAtMain ? isWebUrl : isValidRedirectUrl)(replaced)) {
+    throw new Error("Redirect rule does not lead to a valid address");
+  }
+  return replaced;
 };
 
 // ============================================
@@ -652,7 +608,8 @@ const evaluateLinkRules = async (link, context, options = {}) => {
     const conditionsMatch = await evaluateConditions(
       rule.conditions,
       rule.match,
-      context
+      // A rule may have its own count of visits (see visitLimit.js)
+      rule.accessCount === undefined ? context : { ...context, accessCount: rule.accessCount }
     );
 
     let actionType;

@@ -219,6 +219,9 @@ model LinkRule {
   elseActionType      ActionType?
   elseActionSettings  Json?
 
+  // False on rules that only notify and that earlier scans had already passed
+  countsScans Boolean         @default(true)
+
   createdAt   DateTime        @default(now())
   updatedAt   DateTime        @updatedAt
 

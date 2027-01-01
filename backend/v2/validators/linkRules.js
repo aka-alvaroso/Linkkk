@@ -220,36 +220,29 @@ const ruleConditionSchema = z.discriminatedUnion("field", [
 // ============================================
 
 // Redirect action settings
+// {{longUrl}} and {{shortUrl}} are filled in on each visit. Checked with sample
+// values, so a rule that could never lead anywhere ({{shortUrl}} alone, or an
+// unknown variable) can't be saved.
+const withSampleValues = (url) =>
+  url.replaceAll("{{longUrl}}", "https://example.com").replaceAll("{{shortUrl}}", "abc123");
+
 const redirectSettingsSchema = z.object({
   url: z
     .string()
-    .refine((url) => {
-      // Allow template variables
-      if (url === "{{longUrl}}" || url === "{{shortUrl}}") {
-        return true;
-      }
-      // Must be valid URL
-      try {
-        new URL(url);
-        return true;
-      } catch {
-        return false;
-      }
-    }, { message: "Must be a valid URL or {{longUrl}}/{{shortUrl}}" })
-    .refine((url) => {
-      // Allow template variables
-      if (url.startsWith("{{")) {
-        return true;
-      }
-      // Must start with http or https
-      return url.startsWith("http://") || url.startsWith("https://");
-    }, { message: "URL must start with http:// or https://" })
-    .refine((url) => !url.toLowerCase().startsWith("javascript:"), {
-      message: "JavaScript URLs are not allowed",
+    .refine((url) => !/\{\{.*?\}\}/.test(withSampleValues(url)), {
+      message: "Only {{longUrl}} and {{shortUrl}} can be used as variables",
     })
-    .refine((url) => !url.toLowerCase().startsWith("data:"), {
-      message: "Data URLs are not allowed",
-    }),
+    .refine(
+      (url) => {
+        try {
+          const sample = withSampleValues(url);
+          return /^https?:\/\//i.test(sample) && Boolean(new URL(sample));
+        } catch {
+          return false;
+        }
+      },
+      { message: "Must be a valid URL starting with http:// or https://, or {{longUrl}}" }
+    ),
 });
 
 // Block access action settings

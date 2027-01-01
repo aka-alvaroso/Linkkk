@@ -4,11 +4,19 @@
  * have been counted.
  */
 
+jest.mock('../v2/services/emailService', () => ({
+  ...jest.requireActual('../v2/services/emailService'),
+  sendRuleNotificationEmail: jest.fn(),
+}));
+
 const request = require('supertest');
 const { app, createTestUser, createTestLink, prisma } = require('./helpers');
 const bcryptjs = require('bcryptjs');
 const { _reset } = require('../v2/utils/blockedAccessQuota');
 const broadcaster = require('../v2/realtime/broadcaster');
+const { sendRuleNotificationEmail } = require('../v2/services/emailService');
+const safeBrowsing = require('../v2/services/safeBrowsing');
+const telegramService = require('../v2/services/telegramService');
 const logger = require('../v2/utils/logger');
 
 const HOST = 'limited-destination.example.com';
@@ -175,6 +183,8 @@ describe('Visit limit', () => {
       expect(response.text).not.toContain(HOST);
       expect(JSON.stringify(response.headers)).not.toContain(HOST);
       expect(response.text).not.toMatch(/http-equiv|<script|<a /);
+      expect(response.text).toContain('<p lang="en">Open this link in your web browser to continue.</p>');
+      expect(response.text).toContain('<p lang="es">Abre este enlace en tu navegador para continuar.</p>');
       expect(await counters(link)).toEqual({ accessCount: 0, scanCount: 0 });
       expect(await rows(link)).toBe(0);
     });
@@ -266,17 +276,31 @@ describe('Visit limit', () => {
       expect(JSON.stringify(response.body)).not.toContain(HOST);
     });
 
-    it('does not skip the limit if the rules cannot be evaluated', async () => {
-      const broken = {
-        priority: 2,
-        actionType: 'redirect',
-        actionSettings: { url: 'not an address' },
-      };
-      const plain = await createLink([broken, limitRule(1)]);
-      const gated = await createLink([gateRule(), broken, limitRule(1)]);
+    it.each(['not an address', '{{shortUrl}}', 'https://example.com/{{other}}', undefined])(
+      'closes the way, without an error, if a rule leads to %p',
+      async (url) => {
+        const broken = { priority: 2, name: 'Spain', actionType: 'redirect', actionSettings: { url } };
+        const plain = await createLink([broken, limitRule(1)]);
+        const gated = await createLink([gateRule(), broken, limitRule(1)]);
 
-      expect(await open(plain)).toMatch(/\/error$/);
-      expect((await unlock(gated)).status).toBe(500);
+        const unlocked = await unlock(gated);
+        expect(unlocked.status).toBe(200);
+        for (const [link, location] of [[plain, await open(plain)], [gated, unlocked.body.data.url]]) {
+          expect(location).toContain(`/blocked?url=${link.shortUrl}&reason=`);
+          expect(await counters(link)).toEqual({ accessCount: 0, scanCount: 0 });
+          const [row] = await prisma.blockedAccess.findMany({ where: { linkId: link.id } });
+          expect(row.reason).toMatch(/rule/i);
+        }
+      }
+    );
+
+    it('still leads to the destination in links without a limit', async () => {
+      const broken = { priority: 2, actionType: 'redirect', actionSettings: { url: '{{shortUrl}}' } };
+      const plain = await createLink([broken]);
+      const gated = await createLink([gateRule(), broken]);
+
+      expect(await open(plain)).toBe(DESTINATION);
+      expect((await unlock(gated)).body.data.url).toBe(DESTINATION);
     });
 
     it('keeps the visit counted even if its details cannot be saved', async () => {
@@ -288,6 +312,97 @@ describe('Visit limit', () => {
       expect(urls.map(gotIn)).toEqual([true, true, false]);
       expect(await counters(link)).toEqual({ accessCount: 2, scanCount: 0 });
     });
+  });
+
+  describe('an ordinary address with words that look like code', () => {
+    const ADDRESS = `${DESTINATION}?utm_source=ig&utm_content=story`;
+    const elsewhere = { actionType: 'redirect', actionSettings: { url: SOLD_OUT } };
+
+    it('follows a redirect rule and the limit', async () => {
+      const link = await createLink([{ priority: 1, ...elsewhere }, limitRule(3)], { longUrl: ADDRESS });
+
+      expect(await open(link)).toBe(SOLD_OUT);
+      expect(await counters(link)).toEqual({ accessCount: 1, scanCount: 0 });
+    });
+
+    it('lets in the first two and sends the rest elsewhere, also after a password', async () => {
+      const rest = { priority: 2, ...count('greater_than', 1), ...elsewhere };
+      const plain = await createLink([rest], { longUrl: ADDRESS });
+      const gated = await createLink([gateRule(), rest], { longUrl: ADDRESS });
+
+      for (const go of [() => open(plain), async () => (await unlock(gated)).body.data.url]) {
+        expect([await go(), await go(), await go()]).toEqual([ADDRESS, ADDRESS, SOLD_OUT]);
+      }
+    });
+  });
+
+  it('does not use up a visit when the destination is unsafe', async () => {
+    jest.spyOn(safeBrowsing, 'checkUrl').mockResolvedValue({ flagged: true, threats: ['MALWARE'] });
+    jest.spyOn(telegramService, 'notifyUnsafeUrl').mockResolvedValue({});
+    const plain = await createLink([limitRule(2)]);
+    const gated = await createLink([gateRule(), limitRule(2)]);
+
+    expect(await open(plain)).toContain('/blocked?');
+    expect((await unlock(gated)).body.data.url).toContain('/blocked?');
+
+    for (const link of [plain, gated]) expect(await counters(link)).toEqual({ accessCount: 0, scanCount: 0 });
+  });
+
+  it('asks for the password according to all the visits, scans included', async () => {
+    const link = await createLink([{ ...gateRule(), ...count('greater_than', 1) }], { scanCount: 2 });
+
+    expect(await open(link)).toContain('/password?');
+    const response = await unlock(link);
+
+    expect(response.status).toBe(200);
+    expect(response.body.data.url).toBe(DESTINATION);
+  });
+
+  it('reports all the visits, scans included, in the notifications', async () => {
+    sendRuleNotificationEmail.mockResolvedValue(undefined);
+    const fetched = jest.spyOn(global, 'fetch').mockResolvedValue({ ok: true });
+    const notify = {
+      actionType: 'notify',
+      actionSettings: { sendEmail: true, webhookUrl: 'https://hooks.example.com/visit' },
+    };
+    const totals = { accessCount: 3, scanCount: 4 };
+    const plain = await createLink([{ priority: 1, ...notify }, limitRule(9)], totals);
+    const gated = await createLink([gateRule(), { priority: 2, ...notify }, limitRule(9)], totals);
+
+    await open(plain);
+    await unlock(gated);
+
+    expect(sendRuleNotificationEmail.mock.calls.map(([mail]) => mail.accessCount)).toEqual([8, 8]);
+    const sent = fetched.mock.calls.filter(([url]) => url === notify.actionSettings.webhookUrl);
+    expect(sent.map(([, { body }]) => JSON.parse(body).context.accessCount)).toEqual([7, 7]);
+  });
+
+  it('announces the first visit once, and a scan counts as one', async () => {
+    const firstClick = jest.spyOn(telegramService, 'notifyFirstClick').mockResolvedValue({});
+    const scanned = await createLink([limitRule(9)], { scanCount: 1 });
+    const fresh = await createLink([limitRule(9)]);
+
+    await open(scanned);
+    await open(fresh, { query: '?src=qr' });
+    await open(fresh);
+    // Sent in the background
+    for (let i = 0; i < 50 && firstClick.mock.calls.length === 0; i++) {
+      await new Promise((done) => setTimeout(done, 20));
+    }
+
+    expect(firstClick.mock.calls.map(([, shortUrl]) => shortUrl)).toEqual([fresh.shortUrl]);
+  });
+
+  it('gives exactly one prize to the chosen visit', async () => {
+    const PRIZE = 'https://example.com/prize';
+    const link = await createLink([
+      { priority: 1, ...count('equals', 9), actionType: 'redirect', actionSettings: { url: PRIZE } },
+    ]);
+
+    const urls = await Promise.all(Array.from({ length: 30 }, () => open(link)));
+
+    expect(urls.filter((url) => url === PRIZE)).toHaveLength(1);
+    expect(urls.filter(gotIn)).toHaveLength(29);
   });
 
   it('tells the open dashboard about a counted visit once', async () => {
@@ -329,5 +444,18 @@ describe('Visit limit', () => {
       expect(await counters(link)).toEqual({ accessCount: 10, scanCount: 10 });
       expect(await rows(link)).toBe(20);
     });
+  });
+
+  it('never lets a browser or a proxy reuse an answer', async () => {
+    const off = await createLink([], { status: false });
+    const links = [await createLink(), await createLink([limitRule(0)]), await createLink([gateRule()]), off];
+
+    for (const response of [
+      ...(await Promise.all(links.map((link) => visit(link)))),
+      await visit(links[0], { userAgent: BOT_UAS[0] }),
+      await visit({ shortUrl: 'does-not-exist' }),
+    ]) {
+      expect(response.headers['cache-control']).toBe('no-store');
+    }
   });
 });
