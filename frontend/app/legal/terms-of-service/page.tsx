@@ -11,7 +11,7 @@ export default function TermsOfService() {
                 <h1 className="text-4xl md:text-5xl font-black italic mb-8">Términos y Condiciones</h1>
                 <div className="bg-light border-l-4 border-dark/20 p-4 mb-8 rounded-r-xl">
                     <p className="font-bold italic m-0 text-dark/80">
-                        Última actualización: 10/4/2026
+                        Última actualización: 1/1/2027
                     </p>
                 </div>
 
@@ -67,6 +67,8 @@ export default function TermsOfService() {
                         </ul>
                     </div>
                 </div>
+
+                <p className="mb-6">Los planes con reglas ilimitadas no tienen un número máximo de reglas, pero el tamaño total de las reglas de cada enlace tiene un límite técnico, suficiente para unas 160 reglas normales; al llegar a él, la web avisa al guardar.</p>
 
                 <h2 className="text-2xl font-black italic mt-12 mb-6 flex items-baseline gap-3">
                     <span className="text-4xl text-dark/20">04</span>
@@ -201,7 +203,7 @@ export default function TermsOfService() {
             <h1 className="text-4xl md:text-5xl font-black italic mb-8">Terms of Service</h1>
             <div className="bg-light border-l-4 border-dark/20 p-4 mb-8 rounded-r-xl">
                 <p className="font-bold italic m-0 text-dark/80">
-                    Last updated: April 10, 2026
+                    Last updated: January 1, 2027
                 </p>
             </div>
 
@@ -257,6 +259,8 @@ export default function TermsOfService() {
                     </ul>
                 </div>
             </div>
+
+            <p className="mb-6">Plans with unlimited rules have no maximum number of rules, but the total size of the rules on each link has a technical limit, enough for about 160 normal rules; when it is reached, the website warns you when you save.</p>
 
             <h2 className="text-2xl font-black italic mt-12 mb-6 flex items-baseline gap-3">
                 <span className="text-4xl text-dark/20">04</span>
