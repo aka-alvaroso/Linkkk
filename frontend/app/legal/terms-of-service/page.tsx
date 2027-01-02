@@ -95,7 +95,7 @@ export default function TermsOfService() {
                     <h3 className="font-bold text-lg mb-3">Precios del Plan PRO</h3>
                     <ul className="list-disc pl-5 space-y-2 m-0">
                         <li><strong>Mensual:</strong> 3.50€/mes</li>
-                        <li><strong>Anual:</strong> 34.90€/año (equivalente a 2.90€/mes)</li>
+                        <li><strong>Anual:</strong> 35€/año (equivalente a unos 2.92€/mes)</li>
                     </ul>
                     <p className="text-sm mt-3 text-dark/70 m-0">
                         Los precios son base. El IVA y otros impuestos aplicables se calcularán automáticamente según tu ubicación al momento del pago.
@@ -287,7 +287,7 @@ export default function TermsOfService() {
                 <h3 className="font-bold text-lg mb-3">PRO Plan Pricing</h3>
                 <ul className="list-disc pl-5 space-y-2 m-0">
                     <li><strong>Monthly:</strong> €3.50/month</li>
-                    <li><strong>Yearly:</strong> €34.90/year (equivalent to €2.90/month)</li>
+                    <li><strong>Yearly:</strong> €35/year (equivalent to about €2.92/month)</li>
                 </ul>
                 <p className="text-sm mt-3 text-dark/70 m-0">
                     Prices are base prices. VAT and other applicable taxes will be calculated automatically based on your location at the time of payment.
