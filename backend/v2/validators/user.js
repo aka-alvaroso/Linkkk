@@ -64,7 +64,7 @@ const isValidAvatarUrl = (url) => {
 };
 
 const updateUserSchema = z.object({
-  email: z.string().email().optional(),
+  email: z.string().email().max(254).optional(),
   username: z.string().min(3).max(25).optional(),
   password: z
     .string()

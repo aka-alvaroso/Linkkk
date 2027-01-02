@@ -17,7 +17,7 @@ const getDomains = async (req, res) => {
 const addDomain = async (req, res) => {
   const { domain } = req.body;
 
-  if (!domain || !DOMAIN_REGEX.test(domain)) {
+  if (typeof domain !== "string" || domain.length > 253 || !DOMAIN_REGEX.test(domain)) {
     return errorResponse(res, ERRORS.DOMAIN_INVALID);
   }
 

@@ -80,6 +80,43 @@ const toStoredSettings = async (action, storedHashes = []) => {
   return { ...settings, passwordHash: await hashPassword(settings.passwordHash) };
 };
 
+// Of all the rules of a link together: about 160 ordinary ones, whatever the plan.
+// The fixed part is so that many tiny ones count too.
+const MAX_RULES_SIZE = 64 * 1024;
+const sizeOfRules = async (db, linkId) => {
+  const [{ size }] = await db.$queryRaw`
+    SELECT (
+      SELECT coalesce(sum(200 + octet_length(concat("actionSettings"::text, "elseActionSettings"::text))), 0)
+      FROM "LinkRule" WHERE "linkId" = ${linkId}
+    ) + (
+      SELECT coalesce(sum(100 + octet_length(c."value"::text)), 0)
+      FROM "RuleCondition" c JOIN "LinkRule" r ON r."id" = c."ruleId" WHERE r."linkId" = ${linkId}
+    ) AS size`;
+  return Number(size);
+};
+
+class RulesTooLarge extends Error {}
+const answerError = (res, error, what) => {
+  if (error instanceof RulesTooLarge) return errorResponse(res, ERRORS.RULES_TOO_LARGE);
+  console.error(`${what} error:`, error);
+  return errorResponse(res, ERRORS.INTERNAL_ERROR);
+};
+
+/**
+ * Changes the rules of a link with the link locked, so that what is counted is
+ * still true when it ends. It is undone if they end up taking too much, unless they
+ * already did and don't grow: those saved before this have to be editable.
+ */
+const changeRules = (linkId, change) =>
+  prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Link" WHERE id = ${linkId} FOR NO KEY UPDATE`;
+    const before = await sizeOfRules(tx, linkId);
+    const result = await change(tx);
+    const after = await sizeOfRules(tx, linkId);
+    if (after > MAX_RULES_SIZE && after > before) throw new RulesTooLarge();
+    return result;
+  });
+
 // Helper: create rules, all or none. Returns null if they go over the limit of
 // the plan. Counting and creating go together with the link locked, or several
 // requests at once would all see room for theirs.
@@ -107,8 +144,7 @@ const createRules = async (linkId, rules, limit) => {
     });
   }
 
-  return prisma.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT id FROM "Link" WHERE id = ${linkId} FOR NO KEY UPDATE`;
+  return changeRules(linkId, async (tx) => {
     if (!(await fits(tx))) return null;
 
     const created = [];
@@ -171,8 +207,7 @@ const createLinkRule = async (req, res) => {
 
     return successResponse(res, created[0], 201);
   } catch (error) {
-    console.error("Create rule error:", error);
-    return errorResponse(res, ERRORS.INTERNAL_ERROR);
+    return answerError(res, error, "Create rule");
   }
 };
 
@@ -328,44 +363,24 @@ const updateLinkRule = async (req, res) => {
       updateData.countsScans = true;
     }
 
-    // Update rule
-    const updatedRule = await prisma.linkRule.update({
-      where: { id: parseInt(ruleId) },
-      data: updateData,
-    });
-
-    // Update conditions if provided
     if (conditions !== undefined) {
-      // Delete existing conditions
-      await prisma.ruleCondition.deleteMany({
-        where: { ruleId: updatedRule.id },
-      });
-
-      // Create new conditions
-      if (conditions.length > 0) {
-        await prisma.ruleCondition.createMany({
-          data: conditions.map((cond) => ({
-            ruleId: updatedRule.id,
-            field: cond.field,
-            operator: cond.operator,
-            value: cond.value,
-          })),
-        });
-      }
+      updateData.conditions = {
+        deleteMany: {},
+        create: conditions.map(({ field, operator, value }) => ({ field, operator, value })),
+      };
     }
 
-    // Fetch complete rule with conditions
-    const completeRule = await prisma.linkRule.findUnique({
-      where: { id: updatedRule.id },
-      include: {
-        conditions: true,
-      },
-    });
+    const completeRule = await changeRules(link.id, (tx) =>
+      tx.linkRule.update({
+        where: { id: existingRule.id },
+        data: updateData,
+        include: { conditions: true },
+      })
+    );
 
     return successResponse(res, completeRule);
   } catch (error) {
-    console.error("Update rule error:", error);
-    return errorResponse(res, ERRORS.INTERNAL_ERROR);
+    return answerError(res, error, "Update rule");
   }
 };
 
@@ -456,8 +471,7 @@ const createMultipleLinkRules = async (req, res) => {
 
     return successResponse(res, createdRules, 201);
   } catch (error) {
-    console.error("Batch create rules error:", error);
-    return errorResponse(res, ERRORS.INTERNAL_ERROR);
+    return answerError(res, error, "Batch create rules");
   }
 };
 

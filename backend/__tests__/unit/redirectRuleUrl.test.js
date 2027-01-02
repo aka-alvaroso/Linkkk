@@ -78,6 +78,13 @@ it.each([
   await expect(resolve(url)).rejects.toThrow();
 });
 
+it("has a maximum with its variables filled in", async () => {
+  const longUrl = `https://example.com/?q=${"ñ".repeat(2000)}`;
+  const once = await resolve("https://other.example/?a={{longUrl}}", longUrl);
+  expect(new URL(once).searchParams.get("a")).toBe(longUrl);
+  await expect(resolve(`https://other.example/?a=${"{{longUrl}}".repeat(180)}`, longUrl)).rejects.toThrow();
+});
+
 it("adds to the main address", async () => {
   expect(await resolve("{{longUrl}}?ref={{shortUrl}}", "https://example.com/a")).toBe("https://example.com/a?ref=abc123");
 });
