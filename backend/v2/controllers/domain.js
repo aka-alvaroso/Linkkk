@@ -3,6 +3,7 @@ const prisma = require("../prisma/client");
 const { successResponse, errorResponse } = require("../utils/response");
 const ERRORS = require("../constants/errorCodes");
 const { getLimitsForUser } = require("../utils/limits");
+const { forgetActiveDomains } = require("../utils/customDomains");
 
 const DOMAIN_REGEX = /^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$/;
 
@@ -91,6 +92,7 @@ const verifyDomain = async (req, res) => {
       where: { id: domainId },
       data: { status: "ACTIVE", verifiedAt: new Date(), errorMsg: null },
     });
+    forgetActiveDomains();
     return successResponse(res, updated);
   } catch {
     await prisma.customDomain.update({
@@ -110,6 +112,7 @@ const deleteDomain = async (req, res) => {
   if (record.userId !== req.user.id) return errorResponse(res, ERRORS.DOMAIN_ACCESS_DENIED);
 
   await prisma.customDomain.delete({ where: { id: domainId } });
+  forgetActiveDomains();
   return successResponse(res, { deleted: true });
 };
 

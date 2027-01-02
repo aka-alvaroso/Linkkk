@@ -37,6 +37,7 @@ const realtimeRouter = require("./v2/routers/realtime");
 const { redirectLink } = require("./v2/controllers/link");
 const { checkDomainForCaddy } = require("./v2/controllers/domain");
 const { tidyHostName } = require("./v2/utils/clientIp");
+const { recogniseCustomDomain } = require("./v2/utils/customDomains");
 
 const app = express();
 const PORT = config.server.port;
@@ -108,7 +109,7 @@ app.use((req, res, next) => {
 
 // Visits to links. Before the general limit, which is for the site and its API:
 // they have their own, and a crowd on one wifi must not use up the other.
-const visit = [...visitLimiters, redirectLink];
+const visit = [recogniseCustomDomain, ...visitLimiters, redirectLink];
 
 // Public redirect endpoint via linkkk.dev/r/:shortUrl
 app.get("/r/:shortUrl", ...visit);

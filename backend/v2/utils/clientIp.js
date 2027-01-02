@@ -6,8 +6,9 @@
  * - Our own domains: visitor -> Cloudflare -> Caddy -> backend. Caddy passes on
  *   the address of the Cloudflare server and Cloudflare sends the visitor's in
  *   CF-Connecting-IP.
- * - Custom domains: visitor -> Caddy -> backend. Caddy passes on the visitor's
- *   address. CF-Connecting-IP is not used on custom domains.
+ * - Custom domains: visitor -> Caddy -> backend, and Caddy passes on the visitor's
+ *   address. Or through Cloudflare too, like ours: CF-Connecting-IP is used if the
+ *   domain is verified, and only for visits (customDomains.js).
  * - Development: straight to the backend.
  */
 
@@ -25,9 +26,9 @@ const tidyHostName = (host) => String(host || "").toLowerCase().replace(/\.(?=(:
 
 const hostName = (req) => tidyHostName(req.headers?.host).replace(/:\d+$/, "");
 
-// Something that arrives from Cloudflare with a name that isn't ours: a site of
-// ours missing in the configuration, or a custom domain put behind Cloudflare. In
-// both the address we see is the one of Cloudflare, and nothing else tells it.
+// Something that arrives from Cloudflare with a name that isn't ours nor a verified
+// custom domain: for example, a site of ours missing in the configuration. There the
+// address we see is the one of Cloudflare, and nothing else tells it.
 const NOTE_EVERY = 60 * 60 * 1000;
 const MAX_NAMES = 100;
 const notedAt = new Map();
@@ -74,15 +75,18 @@ const normalize = (ip) => {
   return [high >> 8, high & 255, low >> 8, low & 255].join(".");
 };
 
+/** Whether who connects is Cloudflare: Caddy says it, not the visitor. */
+const cameThroughCloudflare = (req) => net.isIP(req.ip || "") > 0 && isCloudflare(req.ip);
+
 const getClientIp = (req) => {
   // Express works it out from the proxies we trust: the last address that isn't
   // one of them, or the Cloudflare server when that is all there is
   const known = req.ip || "";
   if (!net.isIP(known)) return "";
 
-  if (isCloudflare(known)) {
+  if (cameThroughCloudflare(req)) {
     const host = hostName(req);
-    if (config.security.ownHosts.includes(host)) {
+    if (config.security.ownHosts.includes(host) || req.onActiveDomain === true) {
       const reported = (req.headers["cf-connecting-ip"] || "").trim();
       // Nobody visits from this machine through Cloudflare
       if (net.isIP(reported) && !isLoopback(reported)) return normalize(reported);
@@ -102,4 +106,4 @@ const networkKey = (ip) => (net.isIPv6(ip) ? ipv6Prefix(ip, 4) : ip || "");
 
 const visitorKey = (req) => networkKey(getClientIp(req));
 
-module.exports = { getClientIp, tidyHostName, visitorKey, networkKey, ipv6Prefix };
+module.exports = { getClientIp, cameThroughCloudflare, hostName, tidyHostName, visitorKey, networkKey, ipv6Prefix };
