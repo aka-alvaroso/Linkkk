@@ -1,34 +1,33 @@
-const NodeCache = require("node-cache");
+// What is known about each IP, the oldest first. When it is full the oldest one
+// leaves, so there is always room for whoever is visiting now.
+const MAX_IPS = 10000;
+const KEEP_MS = 60 * 60 * 1000;
+const KEEP_FAILURE_MS = 5 * 60 * 1000;
+const known = new Map();
 
-// Cache for IP geolocation data (1 hour TTL)
-// This prevents excessive API calls and improves performance
-// SECURITY: maxKeys prevents DoS attacks via cache flooding (VUL-004 fix)
-const ipCache = new NodeCache({
-  stdTTL: 3600,      // 1 hour time-to-live
-  maxKeys: 10000,    // Maximum 10,000 IPs cached (prevents memory exhaustion)
-  checkperiod: 600,  // Check for expired keys every 10 minutes
-});
+const remember = (ip, info, keepMs) => {
+  known.delete(ip);
+  if (known.size >= MAX_IPS) known.delete(known.keys().next().value);
+  known.set(ip, { info, until: Date.now() + keepMs });
+  return info;
+};
 
 // One ipquery.io lookup per IP feeds country, VPN and datacenter detection.
 // Failures are cached for 5 minutes so a degraded API isn't hammered.
 const inflight = new Map();
 
 const lookupIp = async (ip) => {
-  const cacheKey = `ipinfo:${ip}`;
-  const cached = ipCache.get(cacheKey);
-  if (cached !== undefined) return cached;
+  const last = known.get(ip);
+  if (last && Date.now() < last.until) return last.info;
 
   // Concurrent hits from the same IP (e.g. a burst across links) share one request
   if (inflight.has(ip)) return inflight.get(ip);
 
   const request = (async () => {
     try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 2000); // 2s timeout
       const r = await fetch(`https://api.ipquery.io/${ip}`, {
-        signal: controller.signal,
+        signal: AbortSignal.timeout(2000), // for the whole answer: the visitor is waiting
       });
-      clearTimeout(timeout);
 
       if (!r.ok) throw new Error(`API returned ${r.status}`);
 
@@ -38,8 +37,7 @@ const lookupIp = async (ip) => {
         isVPN: !!(data.risk?.is_vpn || data.risk?.is_tor || data.risk?.is_proxy),
         isDatacenter: !!data.risk?.is_datacenter,
       };
-      ipCache.set(cacheKey, info);
-      return info;
+      return remember(ip, info, KEEP_MS);
     } catch (error) {
       // SECURITY: Use proper logger instead of console.error (VUL-008 fix)
       const { sanitizeIp } = require('./logSanitizer');
@@ -50,8 +48,7 @@ const lookupIp = async (ip) => {
         api: 'ipquery.io',
       });
       const fallback = { country: "UNKNOWN", isVPN: false, isDatacenter: false };
-      ipCache.set(cacheKey, fallback, 300); // 5 min cache for errors
-      return fallback;
+      return remember(ip, fallback, KEEP_FAILURE_MS);
     } finally {
       inflight.delete(ip);
     }
