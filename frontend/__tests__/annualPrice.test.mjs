@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 const es = JSON.parse(read('messages/es.json'));
@@ -59,10 +61,11 @@ test('no old yearly price is left in the terms, in either language', () => {
 });
 
 test('no old yearly price is left in the web pages and components', () => {
-  const walk = (dir) => readdirSync(dir, { recursive: true, withFileTypes: false })
-    .filter((f) => /\.(tsx|ts|jsx|js|mjs)$/.test(f) && !f.includes('__tests__') && !f.includes('node_modules'))
-    .map((f) => `${dir}/${f}`);
-  const files = walk(new URL('../app', import.meta.url).pathname.replace(/^\//, ''));
+  const dir = fileURLToPath(new URL('../app', import.meta.url));
+  const files = readdirSync(dir, { recursive: true })
+    .map((f) => join(dir, String(f)))
+    .filter((f) => /\.(tsx|ts|jsx|js|mjs)$/.test(f) && statSync(f).isFile());
+  assert.ok(files.length > 0, 'no source files found under app/');
   for (const file of files) {
     const text = readFileSync(file, 'utf8');
     assert.doesNotMatch(text, OLD, `${file} still has an old yearly price`);
